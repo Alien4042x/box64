@@ -1,0 +1,135 @@
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -292,6 +292,7 @@
+     }
+ }
+ 
++/* Called before thread data and SharedUserData are ready for debug tracing. */
+ static void set_dll_path(void)
+ {
+     char *p, *path = getenv( "WINEDLLPATH" );
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -31,6 +31,7 @@
+ #include <unistd.h>
+ #include <dlfcn.h>
+ #include <limits.h>
++#include <stdint.h>
+ #ifdef HAVE_SYS_SYSCTL_H
+ # include <sys/sysctl.h>
+ #endif
+@@ -39,6 +40,10 @@
+ # include <dlfcn.h>
+ # include <mach-o/dyld.h>
+ # include <mach-o/getsect.h>
++# ifdef __aarch64__
++#  include <mach/mach.h>
++#  include <mach/mach_vm.h>
++# endif
+ #endif
+ 
+ #include "main.h"
+@@ -61,35 +66,84 @@
+ #ifdef __x86_64__
+     { __wine_reserve,  sizeof(__wine_reserve)  }, /*         0x1000 -    0x200000000: low 8GB */
+ #else
+-    { (void *)0x1000, 0 },                        /*         0x1000 - end of PAGEZERO */
++    { 0, 0 },                                    /* Filled from the ARM64 host page size and PAGEZERO. */
+ #endif
+     { 0, 0 }                                      /* end of list */
+ };
+ 
+ __attribute((visibility("default"))) struct wine_preload_info *wine_main_preload_info = preload_info;
+ 
+-static void init_reserved_areas(void)
++#ifdef __aarch64__
++static int arm64_reserved_area_owned(const struct wine_preload_info *area, int pagezero)
+ {
+-    int i;
++    mach_vm_address_t cursor = (size_t)area->addr;
++    mach_vm_address_t end = cursor + area->size;
++    unsigned int regions = 0;
+ 
+-#ifndef __x86_64__
+-    Dl_info dli;
+-    /* Fill in the size of PAGEZERO */
+-    if (dladdr( __func__, &dli ))
++    while (cursor < end && regions++ < 4096)
+     {
+-        unsigned long size = 0;
+-        getsegmentdata( dli.dli_fbase, "__PAGEZERO", &size );
+-        if (size)
+-            wine_main_preload_info[0].size = size - (intptr_t)wine_main_preload_info[0].addr;
++        mach_vm_address_t region = cursor;
++        mach_vm_size_t size = 0;
++        vm_region_basic_info_data_64_t info = {0};
++        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++        mach_port_t object = MACH_PORT_NULL;
++        kern_return_t status = mach_vm_region(mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64,
++                                              (vm_region_info_t)&info, &count, &object);
++
++        if (MACH_PORT_VALID(object)) mach_port_deallocate(mach_task_self(), object);
++        if (status != KERN_SUCCESS || region > cursor || size <= cursor - region || size > UINT64_MAX - region ||
++            (pagezero && (info.protection || info.max_protection)) ||
++            (!pagezero && (info.protection & VM_PROT_EXECUTE))) return 0;
++        cursor = region + size;
+     }
++    return cursor >= end;
++}
++
++static void arm64_map_reserved_area(const struct wine_preload_info *area)
++{
++    if (mmap(area->addr, area->size, PROT_NONE, MAP_FIXED | MAP_NORESERVE | MAP_PRIVATE | MAP_ANON,
++             -1, 0) != area->addr)
++    {
++        perror("wine: failed to map the loader reservation");
++        exit(1);
++    }
++}
++
+ #endif
+ 
++static void init_reserved_areas(void)
++{
++#ifdef __aarch64__
++    Dl_info dli;
++    unsigned long size = 0;
++    long page_size = sysconf(_SC_PAGESIZE);
++
++    /* Match the host's geometry before ntdll gives these pages to Wine. */
++    if (dladdr(__func__, &dli)) getsegmentdata(dli.dli_fbase, "__PAGEZERO", &size);
++    if ((page_size != 4096 && page_size != 16384) || size < 0x200000000ULL ||
++        size % page_size || size > (size_t)dli.dli_fbase)
++    {
++        fprintf(stderr, "wine: invalid ARM64 PAGEZERO geometry\n");
++        exit(1);
++    }
++    preload_info[0].addr = (void *)(uintptr_t)page_size;
++    preload_info[0].size = size - page_size;
++    if (!arm64_reserved_area_owned(&preload_info[0], 1))
++    {
++        fprintf(stderr, "wine: ARM64 PAGEZERO reservation has unverified ownership\n");
++        exit(1);
++    }
++    arm64_map_reserved_area(&preload_info[0]);
++#else
++    int i;
++
+     for (i = 0; wine_main_preload_info[i].size != 0; i++)
+     {
+         /* Match how the preloader maps reserved areas: */
+         mmap(wine_main_preload_info[i].addr, wine_main_preload_info[i].size, PROT_NONE,
+              MAP_FIXED | MAP_NORESERVE | MAP_PRIVATE | MAP_ANON, -1, 0);
+     }
++#endif
+ }
+ 
+ #else
+@@ -165,6 +219,7 @@
+     return NULL;
+ }
+ 
++
+ static void *try_dlopen( const char *argv0 )
+ {
+     char *dir, *path, *p;

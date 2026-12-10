@@ -1,0 +1,196 @@
+diff --git a/loader/Makefile.in b/loader/Makefile.in
+--- a/loader/Makefile.in
++++ b/loader/Makefile.in
+@@ -1,4 +1,5 @@
+ SOURCES = \
++	darwin_pages.c \
+ 	main.c \
+ 	preloader.c \
+ 	preloader_mac.c \
+@@ -19,7 +20,7 @@
+ wine_DEPS = $(WINELOADER_DEPENDS)
+ wine_LDFLAGS = $(WINELOADER_LDFLAGS) $(LDEXECFLAGS) $(PTHREAD_LIBS)
+ 
+-wine_app_OBJS = main.o
++wine_app_OBJS = main.o darwin_pages.o
+ wine_app_DEPS = wine_arm64_entitlements.plist
+ wine_app_LDFLAGS = $(WINELOADER_LDFLAGS) $(LDEXECFLAGS) $(PTHREAD_LIBS)
+ wine_app_INFO_PLIST = wine_info.plist
+diff --git a/loader/darwin_pages.c b/loader/darwin_pages.c
+new file mode 100644
+--- /dev/null
++++ b/loader/darwin_pages.c
+@@ -0,0 +1,86 @@
++/*
++ * WineForge Darwin native page mode
++ *
++ * Copyright (C) 2026 Radim Vesely for WineForge
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++
++#include "config.h"
++
++#if defined(__APPLE__) && defined(__aarch64__)
++#include <crt_externs.h>
++#include <spawn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "main.h"
++#include "wine/darwin_page_mode.h"
++
++/* WineForge-Internal: darwin-arm64/native-4k-entry-v1. */
++void init_darwin_page_mode( char *argv[], const char *(*get_executable_path)(void) )
++{
++    const char *trace = getenv( "WINEFORGE_NATIVE_PAGE_TRACE" );
++    int use_4k_pages = darwin_should_use_4k_pages();
++    int trace_geometry = trace && !strcmp( trace, "1" );
++    long page_size;
++    char pid[32];
++
++    if (!use_4k_pages && !trace_geometry) return;
++
++    page_size = sysconf( _SC_PAGESIZE );
++    snprintf( pid, sizeof(pid), "%ld", (long)getpid() );
++    if (use_4k_pages && page_size != 4096)
++    {
++        const char *attempt = getenv( "WINEFORGE_4K_EXEC_PID" );
++
++        if (page_size <= 0 || (attempt && !strcmp( attempt, pid )))
++        {
++            fprintf( stderr, "wine: native 4KiB geometry not established pid=%s bytes=%ld\n", pid, page_size );
++            exit(1);
++        }
++        if (__builtin_available(macOS 26.0, *))
++        {
++            const char *self = get_executable_path();
++            posix_spawnattr_t attr;
++            int err;
++
++            if (!self || self[0] != '/')
++            {
++                fprintf( stderr, "wine: native 4KiB executable path unavailable\n" );
++                exit(1);
++            }
++            if (setenv( "WINEFORGE_4K_EXEC_PID", pid, 1 ))
++            {
++                perror( "wine: native 4KiB exec marker" );
++                exit(1);
++            }
++            err = posix_spawnattr_init( &attr );
++            if (!err)
++            {
++                err = posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC );
++                if (!err) err = posix_spawnattr_set_4k_page_size_np( &attr );
++                if (!err) err = posix_spawn( NULL, self, NULL, &attr, argv, *_NSGetEnviron() );
++                posix_spawnattr_destroy( &attr );
++            }
++            fprintf( stderr, "wine: native 4KiB exec failed pid=%s error=%d\n", pid, err );
++        }
++        else fprintf( stderr, "wine: native 4KiB exec requires macOS 26\n" );
++        exit(1);
++    }
++    /* Clear the restart marker after entering 4 KiB mode. */
++    if (use_4k_pages && unsetenv( "WINEFORGE_4K_EXEC_PID" ))
++    {
++        perror( "wine: native 4KiB exec marker cleanup" );
++        exit(1);
++    }
++    if (trace_geometry)
++        fprintf( stderr, "WFA_NATIVE_GEOMETRY pid=%s bytes=%ld requested4k=%d\n",
++                 pid, page_size, use_4k_pages );
++}
++#endif
+diff --git a/loader/main.c b/loader/main.c
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -328,6 +328,10 @@
+ {
+     void *handle;
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    init_darwin_page_mode( argv, get_self_exe );
++#endif
++
+     init_reserved_areas();
+ 
+     if ((handle = try_dlopen( get_self_exe() )) ||
+diff --git a/loader/main.h b/loader/main.h
+--- a/loader/main.h
++++ b/loader/main.h
+@@ -28,4 +28,8 @@
+     size_t size;
+ };
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++extern void init_darwin_page_mode( char *argv[], const char *(*get_executable_path)(void) );
++#endif
++
+ #endif /* __WINE_LOADER_MAIN_H */
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -24,6 +24,10 @@
+ 
+ #include "config.h"
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++#include "wine/darwin_page_mode.h"
++#endif
++
+ #include <assert.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -482,12 +486,17 @@
+     execv( argv[0], argv );
+     free( argv[0] );
+ #elif defined(__APPLE__) && defined(__aarch64__)
+-    posix_spawnattr_t attr;
+-    posix_spawnattr_init( &attr );
+-    posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC );
+-    posix_spawnattr_set_4k_page_size_np( &attr );
+-    posix_spawn( NULL, argv[1], NULL, &attr, argv + 1, *_NSGetEnviron() );
+-    posix_spawnattr_destroy( &attr );
++    if (__builtin_available(macOS 26.0, *))
++    {
++        posix_spawnattr_t attr;
++        if (darwin_should_use_4k_pages() && !posix_spawnattr_init( &attr ))
++        {
++            if (!posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC ) &&
++                !posix_spawnattr_set_4k_page_size_np( &attr ))
++                posix_spawn( NULL, argv[1], NULL, &attr, argv + 1, *_NSGetEnviron() );
++            posix_spawnattr_destroy( &attr );
++        }
++    }
+ #endif
+     execv( argv[1], argv + 1 );
+ #if defined(__APPLE__) && defined(__aarch64__)
+diff --git a/include/wine/darwin_page_mode.h b/include/wine/darwin_page_mode.h
+new file mode 100644
+--- /dev/null
++++ b/include/wine/darwin_page_mode.h
+@@ -0,0 +1,18 @@
++/* Darwin Wine host page mode */
++#ifndef __WINE_DARWIN_PAGE_MODE_H
++#define __WINE_DARWIN_PAGE_MODE_H
++
++#include <stdlib.h>
++#include <string.h>
++
++static inline int darwin_should_use_4k_pages(void)
++{
++    const char *requested = getenv( "WINEFORGE_NATIVE_4K" );
++
++    if (requested && !strcmp( requested, "0" )) return 0;
++    if (requested && !strcmp( requested, "1" )) return 1;
++    if (__builtin_available(macOS 26.0, *)) return 1;
++    return 0;
++}
++
++#endif

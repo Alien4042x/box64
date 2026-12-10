@@ -1,0 +1,10 @@
+# Apply in order to Wine 11.23.
+loader/0001-darwin-pagezero-reservation.patch
+loader/0003-darwin-retry-exec-with-copied-env.patch
+memory/0001-darwin-arm64-views-and-protections.patch
+arm64ec/0001-refresh-bootstrap-load-config.patch
+arm64ec/0002-arm64ec-image-map-rollback.patch
+wow64/0001-wow64-context-and-xstate.patch
+loader/0004-box64-wineboot-providers.patch
+loader/0005-darwin-native-page-mode.patch
+ntdll/0001-darwin-arm64-dispatch.patch

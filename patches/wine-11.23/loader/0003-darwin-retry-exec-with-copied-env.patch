@@ -1,0 +1,40 @@
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -443,6 +444,27 @@
+     return ret;
+ }
+ 
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* WineForge-Internal: darwin-arm64/exec-copied-environment-on-efault-v1.
++ * After Wine's native environment setup, Darwin may reject an execv() with
++ * EFAULT even though the loader path and arguments are readable. Keep the
++ * normal exec path. On that specific failure retry with independent storage
++ * for the inherited environment strings. */
++static void retry_exec_with_copied_env( const char *path, char *const argv[] )
++{
++    char **copy;
++    size_t count = 0, i;
++
++    while (environ[count]) count++;
++    if (!(copy = calloc( count + 1, sizeof(*copy) ))) return;
++    for (i = 0; i < count; i++)
++        if (!(copy[i] = strdup( environ[i] ))) break;
++    if (i == count) execve( path, argv, copy );
++    for (i = 0; i < count; i++) free( copy[i] );
++    free( copy );
++}
++#endif
+ 
+ static void preloader_exec( char **argv )
+ {
+@@ -468,6 +490,9 @@
+     posix_spawnattr_destroy( &attr );
+ #endif
+     execv( argv[1], argv + 1 );
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (errno == EFAULT) retry_exec_with_copied_env( argv[1], argv + 1 );
++#endif
+ }
+ 
+ /* exec the appropriate wine loader for the specified machine */

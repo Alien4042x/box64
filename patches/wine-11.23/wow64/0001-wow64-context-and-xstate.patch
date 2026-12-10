@@ -1,0 +1,185 @@
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -1126,6 +1126,7 @@
+ }
+ 
+ 
++/* WineForge-Internal: wow64-local-context-suspend. */
+ /**********************************************************************
+  *           wow64_NtSuspendThread
+  */
+@@ -1133,8 +1134,36 @@
+ {
+     HANDLE handle = get_handle( &args );
+     ULONG *count = get_ptr( &args );
+-
+-    return NtSuspendThread( handle, count );
++    const ACCESS_MASK provider_access = THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION |
++                                        THREAD_GET_CONTEXT;
++    OBJECT_BASIC_INFORMATION access;
++    THREAD_BASIC_INFORMATION info;
++    HANDLE thread, provider_thread;
++    NTSTATUS status;
++
++    if (!pBTCpuSuspendLocalThread ||
++        NtDuplicateObject( GetCurrentProcess(), handle, GetCurrentProcess(), &thread, 0, 0, DUPLICATE_SAME_ACCESS ))
++        return NtSuspendThread( handle, count );
++
++    /* Keep the identity and caller's suspend permission across the ownership check.
++     * The provider's extra context rights must also pass the server access check. */
++    if (!NtQueryObject( thread, ObjectBasicInformation, &access, sizeof(access), NULL ) &&
++        (access.GrantedAccess & THREAD_SUSPEND_RESUME) &&
++        !NtDuplicateObject( GetCurrentProcess(), thread, GetCurrentProcess(), &provider_thread, provider_access, 0, 0 ))
++    {
++        if (!NtQueryInformationThread( provider_thread, ThreadBasicInformation, &info, sizeof(info), NULL ) &&
++            info.ClientId.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess)
++        {
++            TRACE( "suspending local WoW64 thread %p through CPU provider\n", info.ClientId.UniqueThread );
++            status = pBTCpuSuspendLocalThread( provider_thread, count );
++        }
++        else status = NtSuspendThread( thread, count );
++        NtClose( provider_thread );
++    }
++    else status = NtSuspendThread( thread, count );
++
++    NtClose( thread );
++    return status;
+ }
+ 
+ 
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -92,6 +92,8 @@
+ 
+ static WOW64INFO *wow64info;
+ static WORD ss32_sel;
++/* WineForge-Internal: wow64-i386-xstate-capability. */
++static BOOL i386_xstate_disabled;
+ 
+ /* cpu backend dll functions */
+ /* the function prototypes most likely differ from Windows */
+@@ -100,6 +102,8 @@
+ static BOOLEAN  (WINAPI *pBTCpuIsProcessorFeaturePresent)(UINT);
+ static void     (WINAPI *pBTCpuProcessInit)(void);
+ static NTSTATUS (WINAPI *pBTCpuSetContext)(HANDLE,HANDLE,void *,void *);
++/* WineForge-Internal: wow64-local-context-suspend. */
++NTSTATUS (WINAPI *pBTCpuSuspendLocalThread)(HANDLE,ULONG *);
+ static void     (WINAPI *pBTCpuThreadInit)(void);
+ static void *   (WINAPI *p__wine_get_unix_opcode)(void);
+ static void *   (WINAPI *pKiRaiseUserExceptionDispatcher)(void);
+@@ -243,6 +247,11 @@
+             }
+ 
+             flags = ctx.ContextFlags;
++            if (i386_xstate_disabled)
++            {
++                flags &= ~(CONTEXT_I386_XSTATE & ~CONTEXT_i386);
++                src_ex = NULL;
++            }
+             if (src_ex) flags |= CONTEXT_I386_XSTATE;
+ 
+             RtlGetExtendedContextLength( flags, &context_length );
+@@ -741,6 +750,10 @@
+     HANDLE handle = get_handle( &args );
+     WOW64_CONTEXT *context = get_ptr( &args );
+ 
++    if (i386_xstate_disabled && context &&
++        (context->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE)
++        return STATUS_NOT_SUPPORTED;
++
+     return RtlWow64GetThreadContext( handle, context );
+ }
+ 
+@@ -826,6 +839,10 @@
+ {
+     HANDLE handle = get_handle( &args );
+     WOW64_CONTEXT *context = get_ptr( &args );
++
++    if (i386_xstate_disabled && context &&
++        (context->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE)
++        return STATUS_NOT_SUPPORTED;
+ 
+     return RtlWow64SetThreadContext( handle, context );
+ }
+@@ -1024,6 +1041,7 @@
+     GET_PTR( BTCpuThreadInit );
+     GET_PTR( BTCpuResetToConsistentState );
+     GET_PTR( BTCpuSetContext );
++    GET_PTR( BTCpuSuspendLocalThread );
+     GET_PTR( BTCpuSimulate );
+     GET_PTR( BTCpuFlushInstructionCache2 );
+     GET_PTR( BTCpuFlushInstructionCacheHeavy );
+@@ -1045,6 +1063,10 @@
+     syscall_tables[1] = *psdwhwin32;
+ 
+     pBTCpuProcessInit();
++
++    i386_xstate_disabled = native_machine == IMAGE_FILE_MACHINE_ARM64 &&
++                         current_machine == IMAGE_FILE_MACHINE_I386 && pBTCpuIsProcessorFeaturePresent &&
++                         !pBTCpuIsProcessorFeaturePresent( PF_XSAVE_ENABLED );
+ 
+     module = (HMODULE)(ULONG_PTR)pLdrSystemDllInitBlock->ntdll_handle;
+     init_image_mapping( module );
+--- a/dlls/wow64/wow64_private.h
++++ b/dlls/wow64/wow64_private.h
+@@ -50,6 +50,8 @@
+ extern void     (WINAPI *pBTCpuNotifyReadFile)( HANDLE, void *, SIZE_T, BOOL, NTSTATUS );
+ extern void     (WINAPI *pBTCpuNotifyUnmapViewOfSection)( void *, BOOL, NTSTATUS );
+ extern void     (WINAPI *pBTCpuUpdateProcessorInformation)( SYSTEM_CPU_INFORMATION * );
++/* WineForge-Internal: wow64-local-context-suspend. */
++extern NTSTATUS (WINAPI *pBTCpuSuspendLocalThread)(HANDLE,ULONG *);
+ extern void     (WINAPI *pBTCpuProcessTerm)( HANDLE, BOOL, NTSTATUS );
+ extern void     (WINAPI *pBTCpuThreadTerm)( HANDLE, LONG );
+ 
+--- a/dlls/ntdll/exception.c
++++ b/dlls/ntdll/exception.c
+@@ -676,6 +676,29 @@
+ 
+ static const ULONG context_ex_size = 0x20; /* XState functions use a 0x20-byte CONTEXT_EX even on 32-bit */
+ 
++#ifdef __i386__
++/* WineForge-Internal: wow64-i386-xstate-capability. */
++static XSTATE_CONFIGURATION *get_i386_xstate_config(void)
++{
++    static XSTATE_CONFIGURATION empty_config;
++    static LONG xsave_policy;
++    LONG cached, result;
++
++    /* The shared x86 page also serves x64. Cache the process's own provider once. */
++    if (user_shared_data->NativeProcessorArchitecture != PROCESSOR_ARCHITECTURE_ARM64)
++        return &user_shared_data->XState;
++
++    if (!(cached = ReadNoFence( &xsave_policy )))
++    {
++        result = RtlIsProcessorFeaturePresent( PF_XSAVE_ENABLED ) ? 1 : -1;
++        cached = InterlockedCompareExchange( &xsave_policy, result, 0 );
++        if (!cached) cached = result;
++    }
++
++    return cached > 0 ? &user_shared_data->XState : &empty_config;
++}
++#endif
++
+ static const struct context_parameters *context_get_parameters( ULONG context_flags, const XSTATE_CONFIGURATION **xstate_config )
+ {
+     unsigned int i;
+@@ -687,6 +710,10 @@
+             const struct context_parameters *p = &arch_context_parameters[i];
+             if (context_flags & ~p->supported_flags) return NULL;
+             if (p->arch_flag == CONTEXT_ARM64) *xstate_config = &user_shared_data->XStateArm64;
++#ifdef __i386__
++            else if (p->arch_flag == CONTEXT_i386 && (context_flags & p->xstate_flag))
++                *xstate_config = get_i386_xstate_config();
++#endif
+             else *xstate_config = &user_shared_data->XState;
+             return p;
+         }
+@@ -701,6 +728,8 @@
+ #elif defined(__arm__)
+     static XSTATE_CONFIGURATION empty_config;
+     return &empty_config;
++#elif defined(__i386__)
++    return get_i386_xstate_config();
+ #else
+     return &user_shared_data->XState;
+ #endif

@@ -1,0 +1,39 @@
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4266,6 +4390,20 @@
+ 
+ #ifdef __arm64ec__
+ 
++/* WineForge-Internal: arm64ec/refresh-bootstrap-dependency-helpers-v1. */
++static void update_arm64ec_dependency_load_configs( LIST_ENTRY *first )
++{
++    LIST_ENTRY *entry, *mark = &ldr.InLoadOrderModuleList;
++
++    /* CPU-provider imports can load ARM64X dependencies before ProcessInit
++     * publishes the emulator helpers. Refresh only that newly loaded range. */
++    for (entry = first; entry != mark; entry = entry->Flink)
++    {
++        LDR_DATA_TABLE_ENTRY *module = CONTAINING_RECORD( entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
++        update_load_config( module->DllBase );
++    }
++}
++
+ static void load_arm64ec_module(void)
+ {
+     ULONG buffer[16];
+@@ -4276,6 +4414,7 @@
+     WINE_MODREF *wm;
+     NTSTATUS status;
+     HANDLE key;
++    LIST_ENTRY *previous_tail = ldr.InLoadOrderModuleList.Blink;
+ 
+     InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL );
+     if (!NtOpenKey( &key, KEY_READ | KEY_WOW64_64KEY, &attr ))
+@@ -4298,6 +4437,7 @@
+         ERR( "could not load %s, status %lx\n", debugstr_w(module), status );
+         NtTerminateProcess( GetCurrentProcess(), status );
+     }
++    update_arm64ec_dependency_load_configs( previous_tail->Flink );
+ }
+ 
+ #endif
