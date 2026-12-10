@@ -27,6 +27,10 @@
 #include "wine/debug.h"
 #include "hostext.h"
 #include "sysinfo.h"
+#ifdef WOWBOX64_DARWIN_WINE
+#include "dynarec/arm64/dynarec_arm64_arch.h"
+#include "wowbox64_suspend.h"
+#endif
 
 uintptr_t box64_pagesize = 4096;
 
@@ -56,6 +60,44 @@ static UINT16 DECLSPEC_ALIGN(4096) unxcode[4096 / sizeof(UINT16)];
 
 typedef UINT64 unixlib_handle_t;
 NTSTATUS(WINAPI* __wine_unix_call_dispatcher)(unixlib_handle_t, unsigned int, void*);
+
+#ifdef WOWBOX64_DARWIN_WINE
+#include "darwin_host_geometry.h"
+
+NTSYSAPI void NTAPI RtlExitUserProcess(NTSTATUS status);
+
+static NTSTATUS init_darwin_host_geometry(void)
+{
+    /* Wine's MemoryWineLoadUnixLibByName information class. */
+    const MEMORY_INFORMATION_CLASS load_unix_lib_by_name = (MEMORY_INFORMATION_CLASS)1002;
+    UINT64 result[2];
+    UNICODE_STRING name;
+    struct wowbox64_host_geometry geometry = {
+        .size = sizeof(geometry),
+        .version = WOWBOX64_HOST_GEOMETRY_VERSION,
+    };
+
+    if (!__wine_unix_call_dispatcher)
+        return STATUS_PROCEDURE_NOT_FOUND;
+
+    RtlInitUnicodeString(&name, L"libwowbox64");
+    NTSTATUS status = NtQueryVirtualMemory(NtCurrentProcess(), &name, load_unix_lib_by_name,
+                                           result, sizeof(result), NULL);
+    if (status)
+        return status;
+
+    status = __wine_unix_call_dispatcher(result[1], WOWBOX64_GET_HOST_GEOMETRY, &geometry);
+    if (status)
+        return status;
+    if ((geometry.page_size != 4096 && geometry.page_size != 16384) || !geometry.native_pid)
+        return STATUS_NOT_SUPPORTED;
+
+    box64_pagesize = geometry.page_size;
+    printf_log(LOG_INFO, "WowBox64 Darwin host geometry: pid=%u page_size=%u\n",
+               geometry.native_pid, geometry.page_size);
+    return STATUS_SUCCESS;
+}
+#endif
 
 #define ROUND_ADDR(addr, mask) ((void*)((UINT_PTR)(addr) & ~(UINT_PTR)(mask)))
 #define ROUND_SIZE(addr, size) (((SIZE_T)(size) + ((UINT_PTR)(addr) & page_mask) + page_mask) & ~page_mask)
@@ -114,6 +156,102 @@ static box64context_t box64_context;
 box64context_t* my_context = &box64_context;
 
 
+#ifdef WOWBOX64_DARWIN_WINE
+/* Wine places this descriptor after the real i386 CPU-area context. */
+struct wow64_context_slice {
+    LONG offset;
+    ULONG length;
+};
+
+struct wow64_context_ex {
+    struct wow64_context_slice all;
+    struct wow64_context_slice legacy;
+    struct wow64_context_slice xstate;
+    ULONG64 alignment;
+};
+
+struct wow64_avx_state {
+    ULONG64 mask;
+    ULONG64 compaction_mask;
+    ULONG64 reserved[6];
+    M128A ymm_high[16];
+};
+
+_Static_assert(sizeof(struct wow64_context_ex) == 32, "Wine CPU-area descriptor size");
+_Static_assert(offsetof(struct wow64_avx_state, ymm_high) == 64, "XSAVE header size");
+_Static_assert(sizeof(struct wow64_avx_state) == 320, "Wine AVX state size");
+
+NTSYSAPI NTSTATUS NTAPI RtlGetExtendedContextLength(ULONG flags, ULONG *length);
+static ULONG wow64_xstate_context_length;
+
+static struct wow64_avx_state *wow64_get_avx_state(WOW64_CONTEXT *ctx)
+{
+    if (!ctx || !wow64_xstate_context_length ||
+        (ctx->ContextFlags & WOW64_CONTEXT_XSTATE) != WOW64_CONTEXT_XSTATE)
+        return NULL;
+
+    struct wow64_context_ex *extended = (struct wow64_context_ex *)(ctx + 1);
+    LONG offset = extended->xstate.offset;
+    ULONG length = extended->xstate.length;
+
+    if (extended->legacy.offset != -(LONG)sizeof(*ctx) ||
+        extended->legacy.length != sizeof(*ctx) ||
+        extended->all.offset != extended->legacy.offset ||
+        extended->all.length > wow64_xstate_context_length ||
+        offset < (LONG)sizeof(*extended) || offset > (LONG)sizeof(*extended) + 63 ||
+        length != sizeof(struct wow64_avx_state) ||
+        extended->all.length != sizeof(*ctx) + offset + length)
+        return NULL;
+
+    struct wow64_avx_state *state = (struct wow64_avx_state *)((char *)extended + offset);
+    if (((uintptr_t)state & 63) || state->compaction_mask)
+        return NULL;
+    return state;
+}
+
+static void wow64_enable_avx_state(void)
+{
+    WOW64_CONTEXT *ctx = NULL;
+    USHORT machine = 0;
+    ULONG length = 0;
+
+    if (!BOX64ENV(avx)) return;
+
+    if (!RtlWow64GetCurrentCpuArea(&machine, (void **)&ctx, NULL) &&
+        machine == IMAGE_FILE_MACHINE_I386 &&
+        !RtlGetExtendedContextLength(WOW64_CONTEXT_XSTATE, &length) &&
+        length >= sizeof(*ctx) + sizeof(struct wow64_context_ex) + sizeof(struct wow64_avx_state)) {
+        wow64_xstate_context_length = length;
+        if (wow64_get_avx_state(ctx)) return;
+    }
+    wow64_xstate_context_length = 0;
+    SET_BOX64ENV(avx, 0);
+}
+
+static void wow64_load_avx_state(WOW64_CONTEXT *ctx, x64emu_t *emu)
+{
+    struct wow64_avx_state *state = wow64_get_avx_state(ctx);
+    if (!state) return;
+
+    /* Wine may retain backing bytes even when SetThreadContext resets this feature. */
+    if (state->mask & XSTATE_MASK_AVX)
+        memcpy(emu->ymm, state->ymm_high, sizeof(state->ymm_high[0]) * 8);
+    else
+        memset(emu->ymm, 0, sizeof(state->ymm_high[0]) * 8);
+}
+
+static void wow64_store_avx_state(WOW64_CONTEXT *ctx, const x64emu_t *emu)
+{
+    struct wow64_avx_state *state = wow64_get_avx_state(ctx);
+    if (!state) return;
+
+    /* i386 defines YMM0–YMM7 even though Wine transports a 16-lane packet. */
+    memcpy(state->ymm_high, emu->ymm, sizeof(state->ymm_high[0]) * 8);
+    memset(&state->ymm_high[8], 0, sizeof(state->ymm_high[0]) * 8);
+    state->mask = (state->mask & ~XSTATE_MASK_AVX) | XSTATE_MASK_AVX;
+}
+#endif
+
 void fpu_to_box(WOW64_CONTEXT* ctx, x64emu_t* emu)
 {
     XMM_SAVE_AREA32* fpu = (XMM_SAVE_AREA32*)ctx->ExtendedRegisters;
@@ -131,6 +269,9 @@ void fpu_to_box(WOW64_CONTEXT* ctx, x64emu_t* emu)
     LD2D(&ctx->FloatSave.RegisterArea[60], &emu->x87[6]);
     LD2D(&ctx->FloatSave.RegisterArea[70], &emu->x87[7]);
     memcpy(emu->xmm, fpu->XmmRegisters, sizeof(emu->xmm));
+#ifdef WOWBOX64_DARWIN_WINE
+    wow64_load_avx_state(ctx, emu);
+#endif
 }
 
 void box_to_fpu(WOW64_CONTEXT* ctx, x64emu_t* emu)
@@ -198,6 +339,180 @@ void* WINAPI __wine_get_unix_opcode(void)
     return (UINT32*)&unxcode;
 }
 
+static void load_guest_context(WOW64_CONTEXT *ctx, x64emu_t *emu)
+{
+    R_EAX = ctx->Eax;
+    R_EBX = ctx->Ebx;
+    R_ECX = ctx->Ecx;
+    R_EDX = ctx->Edx;
+    R_ESI = ctx->Esi;
+    R_EDI = ctx->Edi;
+    R_EBP = ctx->Ebp;
+    R_RIP = ctx->Eip;
+    R_ESP = ctx->Esp;
+    R_CS = ctx->SegCs & 0xffff;
+    R_DS = ctx->SegDs & 0xffff;
+    R_ES = ctx->SegEs & 0xffff;
+    R_FS = ctx->SegFs & 0xffff;
+    R_GS = ctx->SegGs & 0xffff;
+    R_SS = ctx->SegSs & 0xffff;
+    emu->eflags.x64 = ctx->EFlags;
+#ifdef WOWBOX64_DARWIN_WINE
+    emu->df = d_none;
+#endif
+    emu->segs_offs[_FS] = calculate_fs();
+    fpu_to_box(ctx, emu);
+}
+
+#ifdef WOWBOX64_DARWIN_WINE
+enum wow64_suspend_state {
+    WOW64_SUSPEND_REQUEST = 1u << WOWBOX64_SUSPEND_REQUEST_BIT,
+    WOW64_GUEST_RUNNING = 1u << 1,
+    WOW64_CONTEXT_DIRTY = 1u << 2,
+};
+
+struct wow64_thread_basic_info {
+    NTSTATUS exit_status;
+    TEB *teb;
+    CLIENT_ID client_id;
+    ULONG_PTR affinity_mask;
+    LONG priority;
+    LONG base_priority;
+};
+
+NTSYSAPI NTSTATUS NTAPI NtSuspendThread(HANDLE thread, ULONG *count);
+NTSYSAPI NTSTATUS NTAPI NtResumeThread(HANDLE thread, ULONG *count);
+NTSYSAPI NTSTATUS NTAPI NtGetContextThread(HANDLE thread, CONTEXT *context);
+NTSYSAPI NTSTATUS NTAPI NtDelayExecution(BOOLEAN alertable, LARGE_INTEGER *interval);
+NTSYSAPI NTSTATUS NTAPI NtReadVirtualMemory(HANDLE process, const void *base, void *buffer,
+                                            SIZE_T size, SIZE_T *read);
+extern void arm64_epilog(void);
+
+static void wow64_poll_delay(void)
+{
+    LARGE_INTEGER interval;
+    interval.QuadPart = -10000;
+    NtDelayExecution(FALSE, &interval);
+}
+
+static void wow64_leave_guest(x64emu_t *emu)
+{
+    __atomic_fetch_and(&emu->wow64_suspend_state, ~WOW64_GUEST_RUNNING, __ATOMIC_RELEASE);
+}
+
+static int wow64_enter_guest(x64emu_t *emu)
+{
+    uint32_t state;
+    do {
+        state = __atomic_load_n(&emu->wow64_suspend_state, __ATOMIC_ACQUIRE);
+        if (state & WOW64_SUSPEND_REQUEST) {
+            wow64_poll_delay();
+            continue;
+        }
+        if (__atomic_compare_exchange_n(&emu->wow64_suspend_state, &state, WOW64_GUEST_RUNNING,
+                                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return (state & WOW64_CONTEXT_DIRTY) != 0;
+    } while (1);
+}
+
+int WowBox64_PollSuspend(x64emu_t *emu, uintptr_t guest_pc)
+{
+    if (!(__atomic_load_n(&emu->wow64_suspend_state, __ATOMIC_ACQUIRE) & WOW64_SUSPEND_REQUEST))
+        return 0;
+
+    WOW64_CPURESERVED *cpu = NtCurrentTeb()->TlsSlots[WOW64_TLS_CPURESERVED];
+    WOW64_CONTEXT *ctx = (WOW64_CONTEXT *)(cpu + 1);
+    ctx->Eax = R_EAX;
+    ctx->Ebx = R_EBX;
+    ctx->Ecx = R_ECX;
+    ctx->Edx = R_EDX;
+    ctx->Esi = R_ESI;
+    ctx->Edi = R_EDI;
+    ctx->Ebp = R_EBP;
+    R_RIP = guest_pc;
+    ctx->Eip = R_RIP;
+    ctx->Esp = R_ESP;
+    ctx->SegCs = R_CS;
+    ctx->SegDs = R_DS;
+    ctx->SegEs = R_ES;
+    ctx->SegFs = R_FS;
+    ctx->SegGs = R_GS;
+    ctx->SegSs = R_SS;
+    CHECK_FLAGS(emu);
+    ctx->EFlags = emu->eflags.x64;
+    box_to_fpu(ctx, emu);
+    wow64_store_avx_state(ctx, emu);
+    wow64_leave_guest(emu);
+    if (wow64_enter_guest(emu)) {
+        load_guest_context(ctx, emu);
+        cpu->Flags &= ~WOW64_CPURESERVED_FLAG_RESET_STATE;
+    }
+    return 1;
+}
+
+NTSTATUS WINAPI BTCpuSuspendLocalThread(HANDLE thread, ULONG *count)
+{
+    const ACCESS_MASK required_access = THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT;
+    OBJECT_BASIC_INFORMATION access;
+    struct wow64_thread_basic_info info, self;
+    x64emu_t *emu = NULL;
+    CONTEXT barrier = { .ContextFlags = CONTEXT_INTEGER };
+    NTSTATUS status;
+    uint32_t state;
+    unsigned int attempts = 0;
+
+    status = NtQueryObject(thread, ObjectBasicInformation, &access, sizeof(access), NULL);
+    if (status) return status;
+    if ((access.GrantedAccess & required_access) != required_access) return STATUS_ACCESS_DENIED;
+
+    status = NtQueryInformationThread(thread, ThreadBasicInformation, &info, sizeof(info), NULL);
+    if (status) return status;
+    status = NtQueryInformationThread((HANDLE)(LONG_PTR)-2, ThreadBasicInformation, &self, sizeof(self), NULL);
+    if (status) return status;
+    if (info.client_id.UniqueProcess != self.client_id.UniqueProcess ||
+        info.client_id.UniqueThread == self.client_id.UniqueThread || !info.teb)
+        return NtSuspendThread(thread, count);
+
+    status = NtReadVirtualMemory(NtCurrentProcess(), &info.teb->TlsSlots[WOW64_TLS_EMU],
+                                 &emu, sizeof(emu), NULL);
+    if (status) return status;
+    if (!emu) return NtSuspendThread(thread, count);
+
+    do {
+        state = __atomic_load_n(&emu->wow64_suspend_state, __ATOMIC_ACQUIRE);
+        if (state & WOW64_SUSPEND_REQUEST) {
+            if (++attempts == 2000) return STATUS_UNSUCCESSFUL;
+            wow64_poll_delay();
+            continue;
+        }
+        if (__atomic_compare_exchange_n(&emu->wow64_suspend_state, &state,
+                                        state | WOW64_SUSPEND_REQUEST,
+                                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            break;
+    } while (1);
+
+    while (__atomic_load_n(&emu->wow64_suspend_state, __ATOMIC_ACQUIRE) & WOW64_GUEST_RUNNING) {
+        if (++attempts == 2000) {
+            status = STATUS_UNSUCCESSFUL;
+            goto finished;
+        }
+        wow64_poll_delay();
+    }
+    status = NtSuspendThread(thread, count);
+    if (!status) {
+        status = NtGetContextThread(thread, &barrier);
+        if (status)
+            NtResumeThread(thread, NULL);
+        else
+            __atomic_fetch_or(&emu->wow64_suspend_state, WOW64_CONTEXT_DIRTY, __ATOMIC_RELAXED);
+    }
+
+finished:
+    __atomic_fetch_and(&emu->wow64_suspend_state, ~WOW64_SUSPEND_REQUEST, __ATOMIC_RELEASE);
+    return status;
+}
+#endif
+
 NTSTATUS WINAPI BTCpuGetContext(HANDLE thread, HANDLE process, void* unknown, WOW64_CONTEXT* ctx)
 {
     printf_log(LOG_DEBUG, "BTCpuGetContext(%p, %p, %p, %p)\n", thread, process, unknown, ctx);
@@ -229,11 +544,22 @@ void WINAPI BTCpuNotifyMemoryFree(PVOID addr, SIZE_T size, ULONG free_type)
         unprotectDB((uintptr_t)ROUND_ADDR(addr, page_mask), (DWORD64)ROUND_SIZE(addr, size), 1);
 }
 
+#ifdef WOWBOX64_DARWIN_WINE
+void WINAPI BTCpuNotifyMemoryProtect(PVOID addr, SIZE_T size, DWORD new_protect, BOOL after, NTSTATUS status)
+#else
 void WINAPI BTCpuNotifyMemoryProtect(PVOID addr, SIZE_T size, DWORD new_protect)
+#endif
 {
     printf_log(LOG_DEBUG, "BTCpuNotifyMemoryProtect(%p, %zu, %08x)\n", addr, size, new_protect);
+#ifdef WOWBOX64_DARWIN_WINE
+    // Drop synthetic write protection before Wine applies the guest protection.
+    // Restoring write access on the post notification could undo a real denial.
+    if (after || !addr || !size)
+        return;
+#else
     if (!(new_protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)))
         return;
+#endif
     unprotectDB((uintptr_t)addr, size, 1);
 }
 
@@ -285,6 +611,22 @@ NTSTATUS WINAPI BTCpuProcessInit(void)
     bopcode[0] = 0x2ecd;
     unxcode[0] = 0x2ecd;
 
+#ifdef WOWBOX64_DARWIN_WINE
+    RtlInitUnicodeString(&str, L"ntdll.dll");
+    LdrGetDllHandle(NULL, 0, &str, &module);
+    p__wine_unix_call_dispatcher = RtlFindExportedRoutineByName(module, "__wine_unix_call_dispatcher");
+    __wine_unix_call_dispatcher = p__wine_unix_call_dispatcher ? *p__wine_unix_call_dispatcher : NULL;
+
+    if (BOX64ENV(dynarec)) {
+        NTSTATUS status = init_darwin_host_geometry();
+        if (status) {
+            printf_log(LOG_NONE, "WowBox64 Darwin host geometry unavailable: %#lx\n", (unsigned long)status);
+            RtlExitUserProcess(status);
+            return status;
+        }
+    }
+#endif
+
     init_custommem_helper(&box64_context);
     box64_context.db_sizes = rbtree_init("db_sizes");
 
@@ -293,11 +635,14 @@ NTSTATUS WINAPI BTCpuProcessInit(void)
         return STATUS_INVALID_ADDRESS;
     }
 
+#ifdef WOWBOX64_DARWIN_WINE
+    wow64_enable_avx_state();
+#else
     RtlInitUnicodeString(&str, L"ntdll.dll");
     LdrGetDllHandle(NULL, 0, &str, &module);
     p__wine_unix_call_dispatcher = RtlFindExportedRoutineByName(module, "__wine_unix_call_dispatcher");
     __wine_unix_call_dispatcher = *p__wine_unix_call_dispatcher;
-
+#endif
     RtlInitializeCriticalSection(&box64_context.mutex_dyndump);
     RtlInitializeCriticalSection(&box64_context.mutex_trace);
     RtlInitializeCriticalSection(&box64_context.mutex_tls);
@@ -310,6 +655,27 @@ NTSTATUS WINAPI BTCpuProcessInit(void)
     return STATUS_SUCCESS;
 }
 
+#ifdef WOWBOX64_DARWIN_WINE
+static BOOL retry_dynarec_write(uintptr_t addr)
+{
+    uint32_t prot = getProtection(addr);
+    if (!(prot & PROT_WRITE))
+        return FALSE;
+    if ((prot & (PROT_DYNAREC | PROT_NEVERCLEAN)) == PROT_DYNAREC)
+        unprotectDB(addr, 1, 1);
+
+    // Only resume when the write will now be permitted, including when
+    // another thread has already removed the dynarec protection.
+    MEMORY_BASIC_INFORMATION memory;
+    if (NtQueryVirtualMemory(NtCurrentProcess(), (void*)addr, MemoryBasicInformation,
+                             &memory, sizeof(memory), NULL) ||
+        memory.State != MEM_COMMIT || (memory.Protect & PAGE_GUARD))
+        return FALSE;
+    return memory.Protect & (PAGE_READWRITE | PAGE_WRITECOPY |
+                             PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY);
+}
+#endif
+
 NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
 {
     printf_log(LOG_DEBUG, "BTCpuResetToConsistentState(%p)\n", ptrs);
@@ -317,6 +683,11 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
     EXCEPTION_RECORD* rec = ptrs->ExceptionRecord;
     CONTEXT* ctx = ptrs->ContextRecord;
 
+#ifdef WOWBOX64_DARWIN_WINE
+    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters == 2 &&
+        rec->ExceptionInformation[0] == 1 && retry_dynarec_write(rec->ExceptionInformation[1]))
+        return NtContinue(ctx, FALSE);
+#else
     if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         dynablock_t* db = NULL;
         void* addr = NULL;
@@ -330,6 +701,7 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
             NtContinue(ctx, FALSE);
         }
     }
+#endif
 
     dynablock_t* db = FindDynablockFromNativeAddress((void*)ctx->Pc);
     if (!db)
@@ -340,9 +712,35 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
         WOW64_CONTEXT* wctx = (WOW64_CONTEXT*)(cpu + 1);
         uintptr_t x64pc = getX64Address(db, ctx->Pc);
 
+#ifdef WOWBOX64_DARWIN_WINE
+        if (x64pc && rec->ExceptionCode == STATUS_ILLEGAL_INSTRUCTION &&
+            *(const uint32_t *)(uintptr_t)ctx->Pc == WOWBOX64_JIT_SUSPEND_OPCODE) {
+            emu->eflags.x64 = (uint32_t)ctx->X[26];
+            adjust_arch(db, emu, ctx, x64pc);
+            CHECK_FLAGS(emu);
+            ctx->X[26] = emu->eflags.x64;
+            ctx->X[27] = x64pc;
+            ctx->Pc = (uintptr_t)arm64_epilog;
+            return NtContinue(ctx, FALSE);
+        }
+#endif
+
         for (int i = 0; i < 8; i++) // x10-x17 hold RAX-RDI
             emu->regs[i].q[0] = (uint32_t)ctx->X[10 + i];
         emu->eflags.x64 = (uint32_t)ctx->X[26];
+#ifdef WOWBOX64_DARWIN_WINE
+        if (x64pc) {
+            BOOL avx = wow64_get_avx_state(wctx) != NULL;
+            BOOL access_fault = rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION;
+
+            if (avx || access_fault)
+                adjust_arch(db, emu, ctx, x64pc);
+            if (avx)
+                wow64_store_avx_state(wctx, emu);
+            if (access_fault)
+                rec->ExceptionAddress = (void*)x64pc;
+        }
+#endif
         CHECK_FLAGS(emu);
         R_RIP = x64pc ? x64pc : (uint32_t)ctx->X[27];
 
@@ -381,31 +779,19 @@ void WINAPI BTCpuSimulate(void)
     RtlCaptureContext(&entry_context);
     NtCurrentTeb()->TlsSlots[WOW64_TLS_ENTRY_CONTEXT] = &entry_context;
 
-    R_EAX = ctx->Eax;
-    R_EBX = ctx->Ebx;
-    R_ECX = ctx->Ecx;
-    R_EDX = ctx->Edx;
-    R_ESI = ctx->Esi;
-    R_EDI = ctx->Edi;
-    R_EBP = ctx->Ebp;
-    R_RIP = ctx->Eip;
-    R_ESP = ctx->Esp;
-    R_CS = ctx->SegCs & 0xffff;
-    R_DS = ctx->SegDs & 0xffff;
-    R_ES = ctx->SegEs & 0xffff;
-    R_FS = ctx->SegFs & 0xffff;
-    R_GS = ctx->SegGs & 0xffff;
-    R_SS = ctx->SegSs & 0xffff;
-    emu->eflags.x64 = ctx->EFlags;
-    emu->segs_offs[_FS] = calculate_fs();
+#ifdef WOWBOX64_DARWIN_WINE
+    wow64_enter_guest(emu);
+#endif
     emu->win64_teb = (uint64_t)NtCurrentTeb();
-
-    fpu_to_box(ctx, emu);
+    load_guest_context(ctx, emu);
 
     if (box64env.dynarec)
         DynaRun(emu);
     else
         Run(emu, 0);
+#ifdef WOWBOX64_DARWIN_WINE
+    wow64_leave_guest(emu);
+#endif
 }
 
 NTSTATUS WINAPI BTCpuThreadInit(void)
@@ -453,6 +839,9 @@ void EmitInterruptionImpl(x64emu_t* emu, int code)
         cpu->Flags = 0;
 
         box_to_fpu(ctx, emu);
+#ifdef WOWBOX64_DARWIN_WINE
+        wow64_store_avx_state(ctx, emu);
+#endif
 
         if (is_unix_call) {
             uintptr_t handle_low = Pop32(emu);
@@ -461,11 +850,20 @@ void EmitInterruptionImpl(x64emu_t* emu, int code)
             uintptr_t args = Pop32(emu);
 
             ctx->Esp = R_ESP;
+#ifdef WOWBOX64_DARWIN_WINE
+            wow64_leave_guest(emu);
+#endif
             R_EAX = __wine_unix_call_dispatcher(handle_low | (handle_high << 32), code, (void*)args);
         } else {
+#ifdef WOWBOX64_DARWIN_WINE
+            wow64_leave_guest(emu);
+#endif
             R_EAX = Wow64SystemServiceEx(id, ULongToPtr(ctx->Esp + 4));
         }
 
+#ifdef WOWBOX64_DARWIN_WINE
+        wow64_enter_guest(emu);
+#endif
         fpu_to_box(ctx, emu);
 
         R_EBX = ctx->Ebx;

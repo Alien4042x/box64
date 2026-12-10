@@ -96,7 +96,7 @@ static int arch_build(dynarec_arm_t* dyn, int ninst, arch_build_t* arch, int noa
 {
     memset(arch, 0, sizeof(arch_build_t));
     // flags
-#ifdef BOX64EC
+#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
     // Box64EC restarts ninst from its start, so record the native flags live at its entry
     uint8_t flags = dyn->insts[ninst].nat_flags_in;
     int normal_carry = dyn->insts[ninst].normal_carry_in;
@@ -286,7 +286,7 @@ void* populate_arch(dynarec_arm_t* dyn, void* p, size_t tot_sz)
 // NZCV V
 #define NZCV_V      28
 
-#if defined(BOX64EC)
+#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
 typedef ARM64_NT_CONTEXT arm_signal_context_t;
 #define PSTATE(p)   ((p)->Cpsr)
 #elif !defined(_WIN32) // TODO: Implemented this for Win32
@@ -294,7 +294,7 @@ typedef ucontext_t arm_signal_context_t;
 #define PSTATE(p)   ((p)->uc_mcontext.pstate)
 #endif
 
-#if defined(BOX64EC) || !defined(_WIN32)
+#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE) || !defined(_WIN32)
 void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintptr_t x64pc)
 {
     if(!db->arch_size || !db->arch)
@@ -331,7 +331,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     }
     SUPER()
     #undef GO
-#ifdef BOX64EC
+#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
     // Box64EC restarts ninst from its start: the caches are the state after ninst-1, but the flags must be
     // the entry state of ninst, which differs from ninst-1's when ninst is a jump target
     flags = NULL;
@@ -370,7 +370,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
             CONDITIONAL_SET_FLAG(PSTATE(p)&(1<<NZCV_V), F_PF);
         }
     }
-#ifdef BOX64EC
+#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
     // the NEON registers are part of the context
     struct { __uint128_t* vregs; } fpsimd_ec = { (__uint128_t*)p->V }, *fpsimd = &fpsimd_ec;
 #else

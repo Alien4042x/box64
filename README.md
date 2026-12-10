@@ -1,140 +1,71 @@
-![Official logo](docs/img/Box64Logo.png "Official Logo")
+# Box64 for Wine on macOS
 
-# Box64: Linux Userspace x86-64 Emulator with a Twist
+![Box64 logo](docs/img/Box64Logo.png)
 
-[Website](https://box86.org/) | [Changelog](https://github.com/ptitSeb/box64/blob/main/docs/CHANGELOG.md) | [中文](https://github.com/ptitSeb/box64/blob/main/README_CN.md) | [Українська](https://github.com/ptitSeb/box64/blob/main/README_UK.md) | [Report an Error](https://github.com/ptitSeb/box64/issues/new)
+[![macOS Apple Silicon](docs/badges/platform.svg)](#build)
+[![Language C](docs/badges/language.svg)](https://github.com/Alien4042x/box64)
+[![Box64 core 0.4.5](docs/badges/version.svg)](src/box64version.h)
+[![License MIT](docs/badges/license.svg)](LICENSE)
 
-![Build Status](https://github.com/ptitSeb/box64/actions/workflows/release.yml/badge.svg) ![Stars](https://img.shields.io/github/stars/ptitSeb/box64) ![Forks](https://img.shields.io/github/forks/ptitSeb/box64) ![Contributors](https://img.shields.io/github/contributors/ptitSeb/box64) ![Pull Requests](https://img.shields.io/github/issues-pr/ptitSeb/box64) ![Issues](https://img.shields.io/github/issues/ptitSeb/box64)
+This Darwin port provides two CPU providers for native ARM64 Wine on Apple
+Silicon. Box64EC (`box64ec.dll`) runs x86-64 Windows code through ARM64EC.
+WowBox64 (`wowbox64.dll`) runs 32-bit x86 Windows code through WoW64.
 
----
+## Build
 
-**Check out our game compatibility list at [https://box86.org/app/](https://box86.org/app/), please help us [improve it](https://github.com/ptitSeb/box86-compatibility-list/issues)!**
-
----
-
-Box64 enables running x86_64 Linux programs, including games, on non-x86_64 Linux systems such as Arm (64-bit little-endian host system required).
-
-Box64 leverages native system libraries (libc, libm, SDL, OpenGL), offering ease of integration and surprising performance in many applications. For performance benchmarks, check [this analysis](https://box86.org/index.php/2021/06/game-performances/).
-
-With DynaRec for Arm, RISC-V and LoongArch platforms, Box64 achieves a speed boost 5-10x faster than the interpreter alone. For a deeper look at DynaRec, see [Inner workings](https://box86.org/2021/07/inner-workings-a-high%e2%80%91level-view-of-box86-and-a-low%e2%80%91level-view-of-the-dynarec/). For a more detailed look at Box64 internals and optimization strategies, see our EuroSys 2026 paper, [Practical and Efficient x86-64 Emulation on RISC-V](https://doi.org/10.1145/3767295.3803574), which focuses on RISC-V but covers many techniques that apply more broadly to Box64.
-
-<img src="docs/img/Box64Icon.png" width="96" height="96" alt="Box64 Icon">
-
-_Logo and icon by @grayduck - Thank you!_
-
----
-
-## Usage
-
-- `$ box64 ./program [args]` to run Linux x86_64 programs.
-- `$ box64 -k` to kill all the emulated processes.
-- `$ box64-bash` to have an x86_64 bash environment.
-- Want to use wine? see [Wine Documentation](docs/WINE.md).
-
-Box64 also offers environment variables and rcfile to control its behavior. For details, see [Usage Documentation](docs/USAGE.md).
-
----
-
-## Compiling and Installation
-
-- [Compilation Instructions](https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md)
-- [Bundle x86 Libraries](https://github.com/ptitSeb/box64/blob/main/docs/BUNDLE-X86-LIBS.md)
-- [Wine Installation for Box64](https://github.com/ptitSeb/box64/blob/main/docs/WINE.md)
-
----
-
-## Box64EC for Wine on macOS
-
-Box64EC runs x86-64 Windows code in native ARM64 Wine on Apple Silicon. The
-build produces an ARM64EC PE DLL for Wine's x64 CPU provider interface.
-
-Install CMake, Ninja, Python 3 and LLVM-MinGW. Put LLVM-MinGW's `bin` directory
-on `PATH`, then build from the Box64 source directory:
+Install the Xcode command line tools, CMake, Ninja, Python 3 and LLVM-MinGW.
+Put LLVM-MinGW's `bin` directory on `PATH` and build from the repository root.
 
 ```sh
-cmake -S . -B build-darwin-box64ec -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DARM64=ON -DARM64EC=ON \
-  -DARM_DYNAREC=ON -DNOBOX64=ON -DWOW64=OFF -DBOX64EC_DARWIN_WINE=ON
-cmake --build build-darwin-box64ec --target box64ec
+cmake -S . -B build-darwin -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DARM64=ON -DARM_DYNAREC=ON -DNOBOX64=ON \
+  -DARM64EC=ON -DBOX64EC_DARWIN_WINE=ON \
+  -DWOW64=ON -DWOWBOX64_DARWIN_WINE=ON
+cmake --build build-darwin --target box64ec wowbox64
 ```
 
-The DLL is at `build-darwin-box64ec/box64ec-prefix/src/box64ec-build/box64ec.dll`.
-Use an ARM64 Wine build configured to load `box64ec.dll` as its x64 CPU
-provider. The macOS build uses Wine's `NtFlushInstructionCache` for generated
-ARM64 code and links the DLL with 16 KiB sections and 4 KiB file alignment.
+| Output in `build-darwin` | Destination in the native ARM64 Wine runtime |
+| --- | --- |
+| `box64ec-prefix/src/box64ec-build/box64ec.dll` | `lib/wine/aarch64-windows/box64ec.dll` |
+| `wowbox64-prefix/src/wowbox64-build/wowbox64.dll` | `lib/wine/aarch64-windows/wowbox64.dll` |
+| `libwowbox64.so` | `lib/wine/aarch64-unix/libwowbox64.so` |
 
----
+## Use with Wine
 
-## Version History
+Use a native ARM64 Wine build with ARM64EC and WoW64 support. Wine selects
+Box64EC through `HKLM\Software\Microsoft\Wow64\amd64` and WowBox64 through
+`HKLM\Software\Microsoft\Wow64\x86`. Their default registry values are the
+corresponding DLL names. Wine must expose its Unix library dispatch interface
+so WowBox64 can query the host page size through `libwowbox64.so`.
 
-See the [Changelog](docs/CHANGELOG.md) for version updates.
-
----
+Both providers read `%USERPROFILE%\.box64rc` inside the Wine prefix. This file
+can override environment settings. The [usage guide](docs/USAGE.md) lists the
+options each provider supports.
 
 ## Platform Compatibility Notes
 
-Box64 requires 64-bit libraries on the host system, as it directly translates x86_64 function calls. For 32-bit binaries, use Box86 or Box32.
+The Darwin port is experimental. Both providers use Wine's instruction cache
+API to publish generated ARM64 code. WowBox64 uses the detected 4 KiB or 16 KiB
+host page size alongside the 4 KiB Windows guest page size. Darwin-specific
+build options default to `OFF` and the upstream Linux build remains available.
+See the [upstream build guide](docs/COMPILE.md) for standalone Box64 and Box32.
 
-**Notes** 
+The Wine providers keep translated code in memory. The disk-backed DynaCache
+options in the usage guide apply to standalone Box64.
 
-1. Box32 is still experimental, but it's pretty stable now and can be used.
-2. Some shell scripts (such as the GOG game installer) may rely on `uname -m` to determine the current architecture. Please run them as `box64 script.sh` to allow Box64 to take over.
+## Validation
 
-Note that DynaCache is now enabled by default (with compression). This will creates files in `~/.cache/box64` to save generated code for executed binaries and libraries, so launch time can be greatly reduced on second run. The files are compressed and will take up to 2Gb by default. You can disable DynaCache writing, by switching it to a Read-only mode by creating (or modifying) `~/.box64rc` and writing there
+Focused tests on native ARM64 Wine 11.23 covered x86 and x86-64 JIT execution
+and self-modifying code. WoW64 checks also covered suspend and resume, XMM and
+YMM state, precise access faults and remapping on 4 KiB and 16 KiB hosts.
+Rockstar Games Launcher and Epic Games Launcher reached visible sign-in forms
+with Box64EC and DXMT. The Rockstar configuration also used WFDXCompat.
 
-```ini
-[*]
-BOX64_DYNACACHE=2
-```
+## Upstream and license
 
-(or 0 to completely disabled it). Please refer to [Usage Documentation](docs/USAGE.md) for more details on how to configure Box64.
+This port is based on [Box64 for Linux](https://github.com/ptitSeb/box64) by
+ptitSeb and the Box64 contributors. See the [upstream acknowledgments](https://github.com/ptitSeb/box64/blob/fb3842afef3ea9c7ddf575cd371dde7c21bda798/README.md#final-word),
+[build guide](docs/COMPILE.md), [Wine guide](docs/WINE.md) and
+[changelog](docs/CHANGELOG.md). The Box64 logo and icon are by @grayduck.
 
----
-
-## Configuration
-
-Box64 has configuration files located in `/etc/box64.box64rc` and `~/.box64rc`, both formatted as `.ini` files. If you don’t want to use the default `/etc/box64.box64rc` file, copy it to `~/.box64rc` to ensure compatibility.
-
-Settings priority: `~/.box64rc` > `/etc/box64.box64rc` > Command line.
-
-For more information, check [Usage Documentation](docs/USAGE.md).
-
----
-
-## Additional Platform-Specific Notes
-
-### Unity Game Emulation
-
-- Many Unity games require OpenGL 3+, which may be challenging on ARM/RISC-V SBCs.
-- **Tip for Pi4 and Pi5 Users**: Set `MESA_GL_VERSION_OVERRIDE=3.2` with `BOX64_DYNAREC_STRONGMEM=1` to prevent freezes and enable strong memory mode.
-- **Using Panfrost**: For better compatibility on ARM, enable `PAN_MESA_DEBUG=gl3` to force higher OpenGL profiles. This can help if a game starts but quits unexpectedly before showing any content.
-
-### Steam
-
-See [Steam Documentation](docs/STEAM.md).
-
-### Wine
-
-Box64 supports Wine64 and Proton. For 32-bit components, Box86 is required. Systems with both Box64 and Box86 can run 32- and 64-bit Windows programs.
-
-**Note**: You can use Wine WOW64 build to run x86 Windows programs in Box64-only environments, this is still experimental, but it works in most cases.
-
-For more information, check [Wine Documentation](docs/WINE.md).
-
-----
-Final word
-----
-
-I want to thank everyone who has contributed to box64 development.
-There are many ways to contribute: code contribution, financial, hardware and advertisement!
-So, in no particular order, I want to thank:
- * For their major code contribution: rajdakin, mogery, ksco, xctan
- * For their major financial contribution: [Playtron](https://playtron.one), tohodakilla, FlyingFathead, stormchaser3000, dennis1248, sll00, [libre-computer-project](https://libre.computer/), [CubeCoders Limited](http://cubecoders.com/)
- * For hardware contribution and LoongArch migration: [xiaoji](https://www.linuxgame.cn/), Deepin Beijing Develop Team
- * For their hardware contribution: [ADLINK](https://www.adlinktech.com/Products/Computer_on_Modules/COM-HPC-Server-Carrier-and-Starter-Kit/Ampere_Altra_Developer_Platform?lang=en) with [Ampere](https://amperecomputing.com/home/edge), [SpacemiT](https://www.spacemit.com/), [SOPHGO](https://www.sophon.ai/), [Radxa](https://rockpi.org/), [StarFive](https://rvspace.org/), [Pine64](https://www.pine64.org/), [AYN](https://www.ayntec.com/), [AYANEO](https://ayaneo.com/), [jiangcuo](https://github.com/jiangcuo)
- * For their continuous advertisements for the box64 project: salva ([microLinux](https://www.youtube.com/channel/UCwFQAEj1lp3out4n7BeBatQ)), [PILab](https://www.youtube.com/channel/UCgfQjdc5RceRlTGfuthBs7g)/[TwisterOS](https://twisteros.com/) team, [The Byteman](https://www.youtube.com/channel/UCEr8lpIJ3B5Ctc5BvcOHSnA), [NicoD](https://www.youtube.com/channel/UCpv7NFr0-9AB5xoklh3Snhg), ekianjo ([Boilingsteam](https://boilingsteam.com/))
-
-And I also thank the many other people who participated even once in this project.
-
-(If you use Box64 in your project, please don't forget to mention it!)
-
+Copyright (c) 2020 ptitSeb. Released under the [MIT License](LICENSE).

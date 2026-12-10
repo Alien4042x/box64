@@ -358,7 +358,7 @@ void* redundant_helper = NULL;
 
 void ClearCache(void* start, size_t len)
 {
-#if defined(BOX64EC_DARWIN_WINE)
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
     if (len)
         InternalFlushDynarecCode(start, len);
 #elif defined(ARM64)

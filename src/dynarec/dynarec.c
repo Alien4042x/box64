@@ -18,6 +18,9 @@
 #include "alternate.h"
 #ifdef DYNAREC
 #include "dynablock.h"
+#ifdef WOWBOX64_DARWIN_WINE
+#include "wowbox64_suspend.h"
+#endif
 #include "dynablock_private.h"
 #include "bridge.h"
 #include "dynarec_next.h"
@@ -235,6 +238,9 @@ void EmuRun(x64emu_t* emu, int use_dynarec, int no_alt)
     #endif
     int is32bits = (emu->segs[_CS]==0x23);
     while(!(emu->quit)) {
+#ifdef WOWBOX64_DARWIN_WINE
+        WowBox64_PollSuspend(emu, R_RIP);
+#endif
         if(!emu->jmpbuf || (emu->flags.need_jmpbuf && emu->jmpbuf!=jmpbuf)) {
             emu->jmpbuf = jmpbuf;
             #if defined(RV64) || defined(PPC64LE)

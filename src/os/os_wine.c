@@ -265,21 +265,28 @@ void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset)
     return ret;
 }
 
-#ifdef BOX64EC
-#ifdef BOX64EC_DARWIN_WINE
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
 NTSTATUS WINAPI NtFlushInstructionCache(HANDLE process, const void* address, SIZE_T length);
 void WINAPI RtlExitUserProcess(NTSTATUS status);
 
 void InternalFlushDynarecCode(void* address, size_t length)
 {
+    NTSTATUS status;
+
+#ifdef BOX64EC_DARWIN_WINE
     Box64EC_InternalMapEnter();
-    NTSTATUS status = NtFlushInstructionCache(NtCurrentProcess(), address, length);
+#endif
+    /* Native WoW64 calls do not enter the guest flush notification thunk. */
+    status = NtFlushInstructionCache(NtCurrentProcess(), address, length);
+#ifdef BOX64EC_DARWIN_WINE
     Box64EC_InternalMapLeave();
+#endif
     if (status != STATUS_SUCCESS)
         RtlExitUserProcess(status);
 }
 #endif
 
+#ifdef BOX64EC
 void* InternalMmapDynarec(size_t length)
 {
     // Dynarec blocks are ARM64EC code, so the chunk is allocated as EC code

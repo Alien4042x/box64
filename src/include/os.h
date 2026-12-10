@@ -43,11 +43,11 @@ void Box64WineUpdateProcessorInformation(struct _SYSTEM_CPU_INFORMATION* info,
 #endif
 
 void* InternalMmap(void* addr, unsigned long length, int prot, int flags, int fd, ssize_t offset);
-#ifdef BOX64EC
-void* InternalMmapDynarec(size_t length);
-#ifdef BOX64EC_DARWIN_WINE
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
 void InternalFlushDynarecCode(void* address, size_t length);
 #endif
+#ifdef BOX64EC
+void* InternalMmapDynarec(size_t length);
 #define BOX64EC_DYNAREC_UNWIND_ENTRIES 3
 typedef struct {
     uint64_t functions[BOX64EC_DYNAREC_UNWIND_ENTRIES];

@@ -51,6 +51,7 @@ option(BOX32_BINFMT "Also setup binfmt integration for box32" ${BOX32})
 option(LARCH64_ABI_1 "Set to ON if building for Loongarch64 ABI 1.0 system" ${LARCH64_ABI_1})
 option(GDBJIT "Set to ON to enable GDB JIT support" ${GDBJIT})
 option(WOW64 "Set to ON if you want a WOW64 PE build in addition")
+option(WOWBOX64_DARWIN_WINE "Build WowBox64 for Wine on macOS" OFF)
 option(ARM64EC "Build the Box64EC PE DLL" OFF)
 option(BOX64EC_DARWIN_WINE "Build Box64EC for Wine on macOS" OFF)
 option(BOX64_KDE_PROFILE_PLUGIN "Build the Dolphin/KIO Box64 profile properties plugin when KF5 or KF6 is available" OFF)
@@ -1766,6 +1767,7 @@ if(WOW64 AND ARM_DYNAREC)
         SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/wine/wow64"
         CMAKE_ARGS
             -DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/wine/toolchain_mingw.cmake
+            -DWOWBOX64_DARWIN_WINE=${WOWBOX64_DARWIN_WINE}
             -DDYNAREC_PASS_STR=${DYNAREC_PASS_STR}
             -DDYNAREC_ASM_STR=${DYNAREC_ASM_STR}
             -DINTERPRETER_STR=${INTERPRETER_STR}
@@ -1775,6 +1777,13 @@ if(WOW64 AND ARM_DYNAREC)
         BUILD_ALWAYS ON
     )
     add_dependencies(wowbox64 generate_git_head_target)
+
+    if(APPLE AND WOWBOX64_DARWIN_WINE)
+        add_library(wowbox64_host SHARED wine/wow64/darwin_host_geometry.c)
+        set_target_properties(wowbox64_host PROPERTIES OUTPUT_NAME wowbox64 SUFFIX ".so"
+            C_VISIBILITY_PRESET hidden)
+        add_dependencies(wowbox64 wowbox64_host)
+    endif()
 endif()
 
 if(ARM64EC)

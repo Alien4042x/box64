@@ -36,6 +36,9 @@
 #endif
 
 #include "modrm.h"
+#ifdef WOWBOX64_DARWIN_WINE
+#include "wowbox64_suspend.h"
+#endif
 
 #ifdef TEST_INTERPRETER
 int RunTest(x64test_t *test)
@@ -86,6 +89,13 @@ x64emurun:
         if (Box64EC_PollSuspend()) {
             Box64EC_HandleSuspend(emu);
             return 0;
+        }
+#endif
+#if defined(WOWBOX64_DARWIN_WINE) && !defined(TEST_INTERPRETER)
+        if (WowBox64_PollSuspend(emu, addr)) {
+            addr = R_RIP;
+            is32bits = (emu->segs[_CS] == 0x23);
+            tf = ACCESS_FLAG(F_TF);
         }
 #endif
         #ifndef TEST_INTERPRETER

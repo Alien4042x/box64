@@ -140,6 +140,9 @@ typedef struct x64emu_s {
     #ifdef _WIN32
     uint64_t    win64_teb;
     #endif
+    #ifdef WOWBOX64_DARWIN_WINE
+    uint32_t wow64_suspend_state;
+    #endif
     #ifdef BOX64EC
     volatile uint32_t suspend_doorbell;  // set by Wine to suspend the thread, polled by the JIT
     // private CALLRET stack: x28 holds the live pointer in JIT code, callret_sp is its last spill

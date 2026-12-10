@@ -32,6 +32,8 @@
     } while (0)
 #ifdef BOX64EC
 #include "box64ec.h"
+#elif defined(WOWBOX64_DARWIN_WINE)
+#include "wowbox64_suspend.h"
 #endif
 
 #ifndef STEP
@@ -220,13 +222,19 @@ uintptr_t native_pass(dynarec_native_t* dyn, uintptr_t addr, int alternate, int 
         if (dyn->simd_used) simd_prepare_entry(dyn, ninst, 0);
         #endif
         NEW_INST;
-        #if defined(BOX64EC) && STEP > 1
+        #if (defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)) && STEP > 1
         // linked blocks and backward jumps can loop without leaving the JIT: check the suspend doorbell at
         // block entry and before backward jumps (not inside a SEVL/WFE pair), x1 is free between opcodes
         if (!dyn->insts[ninst].wfe && (!ninst || (dyn->insts[ninst].x64.jmp && dyn->insts[ninst].x64.jmp <= ip))) {
+#if defined(WOWBOX64_DARWIN_WINE)
+            LDRw_U12(x1, xEmu, offsetof(x64emu_t, wow64_suspend_state));
+            TBZ(x1, WOWBOX64_SUSPEND_REQUEST_BIT, 8);
+            UDF(WOWBOX64_JIT_SUSPEND_OPCODE);
+#else
             LDRw_U12(x1, xEmu, offsetof(x64emu_t, suspend_doorbell));
             CBZw(x1, 8);
             UDF(BOX64EC_JIT_SUSPEND_OPCODE);
+#endif
         }
         #endif
         #ifdef ARCH_NOP

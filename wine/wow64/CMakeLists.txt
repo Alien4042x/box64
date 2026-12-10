@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.13)
 project(wowbox64 C ASM)
 
+option(WOWBOX64_DARWIN_WINE "Use the Darwin Wine instruction cache path" OFF)
+
 if(${CMAKE_VERSION} VERSION_LESS "3.12.2")
     find_package(PythonInterp 3)
     if(NOT PYTHONINTERP_FOUND)
@@ -106,13 +108,17 @@ set(WOW64_BOX64CPU_SRC
     "${BOX64_ROOT}/src/tools/cpumask.c"
 )
 
+set(WOWBOX64_EXPORTS wowbox64.def)
+if(WOWBOX64_DARWIN_WINE)
+    set(WOWBOX64_EXPORTS wowbox64-darwin.def)
+endif()
 add_library(wowbox64 SHARED ${WOW64_MAIN_SRC} ${MUSL_SRC} ${WOW64_BOX64CPU_SRC} ${INTERPRETER} ${DYNAREC_ASM}
     $<TARGET_OBJECTS:wow64_dynarec_pass0>
     $<TARGET_OBJECTS:wow64_dynarec_pass1>
     $<TARGET_OBJECTS:wow64_dynarec_pass2>
     $<TARGET_OBJECTS:wow64_dynarec_pass3>
     $<TARGET_OBJECTS:wow64_test_interpreter>
-    "${BOX64_ROOT}/wine/wow64/wowbox64.def")
+    "${BOX64_ROOT}/wine/wow64/${WOWBOX64_EXPORTS}")
 
 include_directories(
     "${BOX64_ROOT}/src/include"
@@ -156,6 +162,11 @@ import_dll(wow64)
 
 # always enable DynaRec, only supports ARM64 for now.
 add_compile_definitions(DYNAREC ARM64)
+
+if(WOWBOX64_DARWIN_WINE)
+    add_compile_definitions(WOWBOX64_DARWIN_WINE)
+    target_link_options(wowbox64 PRIVATE -Wl,--section-alignment=16384,--file-alignment=4096)
+endif()
 
 target_compile_options(wowbox64 PRIVATE -Wno-inconsistent-dllimport)
 target_link_options(wowbox64 PRIVATE -nostdlib -nodefaultlibs 
