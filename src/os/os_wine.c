@@ -266,6 +266,20 @@ void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset)
 }
 
 #ifdef BOX64EC
+#ifdef BOX64EC_DARWIN_WINE
+NTSTATUS WINAPI NtFlushInstructionCache(HANDLE process, const void* address, SIZE_T length);
+void WINAPI RtlExitUserProcess(NTSTATUS status);
+
+void InternalFlushDynarecCode(void* address, size_t length)
+{
+    Box64EC_InternalMapEnter();
+    NTSTATUS status = NtFlushInstructionCache(NtCurrentProcess(), address, length);
+    Box64EC_InternalMapLeave();
+    if (status != STATUS_SUCCESS)
+        RtlExitUserProcess(status);
+}
+#endif
+
 void* InternalMmapDynarec(size_t length)
 {
     // Dynarec blocks are ARM64EC code, so the chunk is allocated as EC code

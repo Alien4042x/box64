@@ -51,7 +51,8 @@ option(BOX32_BINFMT "Also setup binfmt integration for box32" ${BOX32})
 option(LARCH64_ABI_1 "Set to ON if building for Loongarch64 ABI 1.0 system" ${LARCH64_ABI_1})
 option(GDBJIT "Set to ON to enable GDB JIT support" ${GDBJIT})
 option(WOW64 "Set to ON if you want a WOW64 PE build in addition")
-option(ARM64EC "Set to ON to build Box64EC PE DLL module (no emulation yet)" OFF)
+option(ARM64EC "Build the Box64EC PE DLL" OFF)
+option(BOX64EC_DARWIN_WINE "Build Box64EC for Wine on macOS" OFF)
 option(BOX64_KDE_PROFILE_PLUGIN "Build the Dolphin/KIO Box64 profile properties plugin when KF5 or KF6 is available" OFF)
 option(BUNDLE_X86_LIBS "Set to ON to download and install the x86 and x86_64 libraries bundle from the latest GitHub release during the install" OFF)
 
@@ -433,7 +434,9 @@ add_custom_target(generate_dynacache_hashes
     VERBATIM
 )
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibcChecks.cmake)
+if(NOT NOBOX64 OR LIBBOX64)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibcChecks.cmake)
+endif()
 
 # generated files
 set_source_files_properties(
@@ -1781,6 +1784,7 @@ if(ARM64EC)
         SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/wine/box64ec"
         CMAKE_ARGS
             -DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/wine/toolchain_mingw_arm64ec.cmake
+            -DBOX64EC_DARWIN_WINE=${BOX64EC_DARWIN_WINE}
             -DDYNAREC_PASS_STR=${DYNAREC_PASS_STR}
             -DINTERPRETER_STR=${INTERPRETER_STR}
             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}

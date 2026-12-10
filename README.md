@@ -43,6 +43,28 @@ Box64 also offers environment variables and rcfile to control its behavior. For 
 
 ---
 
+## Box64EC for Wine on macOS
+
+Box64EC runs x86-64 Windows code in native ARM64 Wine on Apple Silicon. The
+build produces an ARM64EC PE DLL for Wine's x64 CPU provider interface.
+
+Install CMake, Ninja, Python 3 and LLVM-MinGW. Put LLVM-MinGW's `bin` directory
+on `PATH`, then build from the Box64 source directory:
+
+```sh
+cmake -S . -B build-darwin-box64ec -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DARM64=ON -DARM64EC=ON \
+  -DARM_DYNAREC=ON -DNOBOX64=ON -DWOW64=OFF -DBOX64EC_DARWIN_WINE=ON
+cmake --build build-darwin-box64ec --target box64ec
+```
+
+The DLL is at `build-darwin-box64ec/box64ec-prefix/src/box64ec-build/box64ec.dll`.
+Use an ARM64 Wine build configured to load `box64ec.dll` as its x64 CPU
+provider. The macOS build uses Wine's `NtFlushInstructionCache` for generated
+ARM64 code and links the DLL with 16 KiB sections and 4 KiB file alignment.
+
+---
+
 ## Version History
 
 See the [Changelog](docs/CHANGELOG.md) for version updates.

@@ -358,7 +358,10 @@ void* redundant_helper = NULL;
 
 void ClearCache(void* start, size_t len)
 {
-#if defined(ARM64)
+#if defined(BOX64EC_DARWIN_WINE)
+    if (len)
+        InternalFlushDynarecCode(start, len);
+#elif defined(ARM64)
     // manually clear cache, I have issue with regular function on Ampere with kernel 6.12.4
     uintptr_t xstart = (uintptr_t)start;
     uintptr_t xend = (uintptr_t)start + len + 1;

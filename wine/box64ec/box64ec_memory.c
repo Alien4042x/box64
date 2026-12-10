@@ -213,6 +213,12 @@ void WINAPI BTCpu64NotifyReadFile(HANDLE handle, void* address, SIZE_T size, BOO
 void WINAPI BTCpu64FlushInstructionCache(const void* address, SIZE_T size)
 {
 #ifdef DYNAREC
+#ifdef BOX64EC_DARWIN_WINE
+    // Wine notifies us synchronously when we flush our own generated code.
+    box64ec_thr_t* thread = Box64EC_GetThreadState();
+    if (thread && thread->internal_map_depth)
+        return;
+#endif
     if (user_range(address, size)) {
         forget_native_targets((uintptr_t)address, size);
         unprotectDB((uintptr_t)address, size, 1);

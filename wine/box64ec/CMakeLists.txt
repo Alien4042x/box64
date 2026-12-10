@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.13)
 project(box64ec C ASM)
 
+option(BOX64EC_DARWIN_WINE "Use the Darwin Wine instruction cache path" OFF)
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(BOX64_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
@@ -105,6 +107,10 @@ foreach(target ${BOX64EC_TARGETS})
         "${BOX64_ROOT}/external/musl/internal")
     target_compile_definitions(${target} PRIVATE ARM64 BOX64EC ${BOX64EC_DYNAREC_DEFINITION})
 
+    if(BOX64EC_DARWIN_WINE)
+        target_compile_definitions(${target} PRIVATE BOX64EC_DARWIN_WINE)
+    endif()
+
     # ARM64EC contexts cannot preserve scalable vector state.
     target_compile_options(${target} PRIVATE
         -Wno-inconsistent-dllimport
@@ -129,6 +135,9 @@ add_dependencies(box64ec generate_ntdll_import_lib_ec)
 target_link_libraries(box64ec PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ntdll.a" mingwex)
 target_link_options(box64ec PRIVATE -nostdlib -nodefaultlibs
     -lclang_rt.builtins-aarch64 -Wl,/ignore:4217)
+if(BOX64EC_DARWIN_WINE)
+    target_link_options(box64ec PRIVATE -Wl,--section-alignment=16384,--file-alignment=4096)
+endif()
 
 set_target_properties(box64ec PROPERTIES
     PREFIX ""
