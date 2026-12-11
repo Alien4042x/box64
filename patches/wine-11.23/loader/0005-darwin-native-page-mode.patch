@@ -171,6 +171,17 @@ diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
  #endif
      execv( argv[1], argv + 1 );
  #if defined(__APPLE__) && defined(__aarch64__)
+diff --git a/include/Makefile.in b/include/Makefile.in
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1116,6 +1116,7 @@ SOURCES = \
+ 	wine/asm.h \
+ 	wine/atsvc.idl \
+ 	wine/condrv.h \
++	wine/darwin_page_mode.h \
+ 	wine/dcetypes.idl \
+ 	wine/debug.h \
+ 	wine/dplaysp.h \
 diff --git a/include/wine/darwin_page_mode.h b/include/wine/darwin_page_mode.h
 new file mode 100644
 --- /dev/null

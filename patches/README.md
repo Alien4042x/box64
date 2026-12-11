@@ -46,4 +46,10 @@ into the Wine install. New Wine prefixes select
 `box64ec.dll` for x86-64 and `wowbox64.dll` for x86. Keep existing prefixes on
 their current providers unless you change their settings explicitly.
 
+The Wine series also includes an ARM64EC fallback for packed critical sections.
+It avoids native unaligned atomic instructions when a Windows application embeds
+`RTL_CRITICAL_SECTION` in a packed object. The focused x86-64 probe passed with
+4 KiB and 16 KiB host pages, including fault cleanup and re-entry. The change is
+limited to ARM64EC and does not alter the x86 WoW64 or Linux Box64 paths.
+
 The patches are distributed under the licenses of the affected Wine source files.
