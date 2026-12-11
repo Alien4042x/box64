@@ -38,9 +38,23 @@ Box64EC through `HKLM\Software\Microsoft\Wow64\amd64` and WowBox64 through
 corresponding DLL names. Wine must expose its Unix library dispatch interface
 so WowBox64 can query the host page size through `libwowbox64.so`.
 
-Both providers read `%USERPROFILE%\.box64rc` inside the Wine prefix. This file
-can override environment settings. The [usage guide](docs/USAGE.md) lists the
-options each provider supports.
+### Game profiles
+
+Both providers read the shared configuration when a game starts. To create
+or edit it, run these commands in Terminal.
+
+```sh
+mkdir -p "$HOME/Library/Application Support/Box64"
+nano "$HOME/Library/Application Support/Box64/box64rc"
+```
+
+Use the executable name as the section name, such as `[game.exe]`. The `[*]`
+section supplies defaults. Restart the game after saving.
+
+For one prefix, put `.box64rc` in that prefix's `drive_c/users/<name>/`
+directory, which Wine exposes as `%USERPROFILE%`. A matching executable
+section there replaces the shared section. The [usage guide](docs/USAGE.md)
+lists the available options.
 
 ## Platform Compatibility Notes
 

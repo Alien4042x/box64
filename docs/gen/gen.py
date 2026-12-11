@@ -25,8 +25,11 @@ There are 3 types of Box64 builds: the regular Linux build and two Wine builds, 
 ### Configuration files
 
 In addition to environment variables, if you're using the regular Linux build, Box64 also looks for 2 places for rcfile by default: the system-wide `/etc/box64.box64rc` and user-specific `~/.box64rc`.
-While in WowBox64 or Box64EC, the configuration file is checked at `%USERPROFILE%/.box64rc` only.
-Settings priority follows this order (from highest to lowest): `~/.box64rc` > `/etc/box64.box64rc` > environment variables.
+Wine builds read `%USERPROFILE%/.box64rc`. Darwin builds also read
+`~/Library/Application Support/Box64/box64rc` for settings shared across prefixes.
+For a given executable, a section in the prefix file replaces the matching
+section in the shared file. Configuration files can override environment settings.
+On Linux, `~/.box64rc` takes priority over `/etc/box64.box64rc`.
 
 Example configuration:
 
@@ -84,8 +87,10 @@ Box64 有两种构建类型：Wine WOW64 构建（WowBox64）和常规 Linux 构
 ### 配置文件
 
 除了环境变量之外，如果你使用的是常规 Linux 构建，Box64 默认还会在两个位置查找 rcfile：系统范围的 `/etc/box64.box64rc` 和用户目录下的 `~/.box64rc`。
-而在 WowBox64 中，配置文件仅在 `%USERPROFILE%/.box64rc` 处检查。
-设置的优先级如下（从高到低）：`~/.box64rc` > `/etc/box64.box64rc` > 环境变量。
+Wine 构建会读取 `%USERPROFILE%/.box64rc`。Darwin 构建还会读取
+`~/Library/Application Support/Box64/box64rc` 中各个 Wine 前缀共享的配置。
+对于同一个可执行文件，前缀配置中的同名小节会替换共享配置中的小节。
+配置文件可以覆盖环境变量。在 Linux 上，`~/.box64rc` 优先于 `/etc/box64.box64rc`。
 
 配置示例：
 

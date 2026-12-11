@@ -152,6 +152,9 @@ typedef struct {
 } BOXFILE;
 
 BOXFILE* box_fopen(const char* filename, const char* mode);
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+BOXFILE* box_fopen_darwin_config(void);
+#endif
 char* box_fgets(char* str, int num, BOXFILE* stream);
 int box_fclose(BOXFILE* stream);
 #else

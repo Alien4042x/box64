@@ -9,8 +9,10 @@ Box64 有两种构建类型：Wine WOW64 构建（WowBox64）和常规 Linux 构
 ### 配置文件
 
 除了环境变量之外，如果你使用的是常规 Linux 构建，Box64 默认还会在两个位置查找 rcfile：系统范围的 `/etc/box64.box64rc` 和用户目录下的 `~/.box64rc`。
-而在 WowBox64 中，配置文件仅在 `%USERPROFILE%/.box64rc` 处检查。
-设置的优先级如下（从高到低）：`~/.box64rc` > `/etc/box64.box64rc` > 环境变量。
+Wine 构建会读取 `%USERPROFILE%/.box64rc`。Darwin 构建还会读取
+`~/Library/Application Support/Box64/box64rc` 中各个 Wine 前缀共享的配置。
+对于同一个可执行文件，前缀配置中的同名小节会替换共享配置中的小节。
+配置文件可以覆盖环境变量。在 Linux 上，`~/.box64rc` 优先于 `/etc/box64.box64rc`。
 
 配置示例：
 

@@ -8,6 +8,9 @@
 #include <winternl.h>
 
 #include "os.h"
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+#include "wine/compiler.h"
+#endif
 
 int __mingw_sprintf(char* buffer, const char* format, ...)
 {
@@ -141,6 +144,23 @@ int strcasecmp(const char *s1, const char *s2)
     return tolower(*s1) - tolower(*s2);
 }
 
+static BOXFILE* box_file_from_handle(HANDLE handle)
+{
+    if (handle == INVALID_HANDLE_VALUE) return NULL;
+
+    BOXFILE* file = (BOXFILE*)WinMalloc(sizeof(BOXFILE));
+    if (!file) {
+        CloseHandle(handle);
+        return NULL;
+    }
+
+    file->hFile = handle;
+    file->buf_pos = 0;
+    file->buf_size = 0;
+    file->eof = 0;
+    return file;
+}
+
 BOXFILE* box_fopen(const char* filename, const char* mode)
 {
     DWORD dwDesiredAccess = 0;
@@ -168,21 +188,30 @@ BOXFILE* box_fopen(const char* filename, const char* mode)
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
         NULL);
 
-    if (hFile == INVALID_HANDLE_VALUE) return NULL;
-
-    BOXFILE* file = (BOXFILE*)WinMalloc(sizeof(BOXFILE));
-    if (!file) {
-        CloseHandle(hFile);
-        return NULL;
-    }
-
-    file->hFile = hFile;
-    file->buf_pos = 0;
-    file->buf_size = 0;
-    file->eof = 0;
-
-    return file;
+    return box_file_from_handle(hFile);
 }
+
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+BOXFILE* box_fopen_darwin_config(void)
+{
+    static const WCHAR suffix[] = L"\\Library\\Application Support\\Box64\\box64rc";
+    WCHAR path[1024];
+    UNICODE_STRING name;
+    UNICODE_STRING home = { 0, sizeof(path) - sizeof(suffix), path };
+
+    /* Wine supplies the host home as an NT path, even without a Z: drive. */
+    RtlInitUnicodeString(&name, L"WINEHOMEDIR");
+    if (RtlQueryEnvironmentVariable_U(NULL, &name, &home) || !home.Length)
+        return NULL;
+
+    size_t length = home.Length / sizeof(WCHAR);
+    if (path[length - 1] == '\\') --length;
+    memcpy(path + length, suffix, sizeof(suffix));
+
+    return box_file_from_handle(CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL));
+}
+#endif
 
 char* box_fgets(char* str, int num, BOXFILE* stream)
 {

@@ -14,6 +14,13 @@
 #include "os.h"
 #include "env.h"
 #include "custommem.h"
+#ifdef WOWBOX64_DARWIN_WINE
+/* Process settings are read before WowBox64 initializes the custom allocator. */
+#undef kcalloc
+#undef kmalloc
+#undef krealloc
+#undef kfree
+#endif
 #include "khash.h"
 #include "debug.h"
 #include "fileutils.h"
@@ -407,28 +414,8 @@ static int shm_unlink(const char *name) {
 }
 #endif
 
-static void initializeEnvFile(const char* filename, int priority)
+static void readEnvFile(BOXFILE* f, const char* filename, int priority)
 {
-    if (box64env.noenvfiles) return;
-
-    BOXFILE* f = NULL;
-    if (filename)
-        f = box_fopen(filename, "r");
-#ifndef _WIN32
-    else {
-#define TMP_MEMRCFILE "/box64_rcfile"
-        int tmp = shm_open(TMP_MEMRCFILE, O_RDWR | O_CREAT, S_IRWXU);
-        if(tmp<0) return; // error, bye bye
-        shm_unlink(TMP_MEMRCFILE);    // remove the shm file, but it will still exist because it's currently in use
-        int dummy = write(tmp, default_rcfile, sizeof(default_rcfile));
-        (void)dummy;
-        lseek(tmp, 0, SEEK_SET);
-        f = fdopen(tmp, "r");
-    }
-#endif
-
-    if (!f) return;
-
     if (!box64env_entries)
         box64env_entries = kh_init(box64env_entry);
     if (!box64env_entries_wildcard)
@@ -564,6 +551,27 @@ static void initializeEnvFile(const char* filename, int priority)
     box_fclose(f);
 }
 
+static void initializeEnvFile(const char* filename, int priority)
+{
+    if (box64env.noenvfiles) return;
+
+    BOXFILE* f = NULL;
+    if (filename)
+        f = box_fopen(filename, "r");
+#ifndef _WIN32
+    else {
+#define TMP_MEMRCFILE "/box64_rcfile"
+        int tmp = shm_open(TMP_MEMRCFILE, O_RDWR | O_CREAT, S_IRWXU);
+        if(tmp<0) return; // error, bye bye
+        shm_unlink(TMP_MEMRCFILE);    // remove the shm file, but it will still exist because it's currently in use
+        int dummy = write(tmp, default_rcfile, sizeof(default_rcfile));
+        (void)dummy;
+        lseek(tmp, 0, SEEK_SET);
+        f = fdopen(tmp, "r");
+    }
+#endif
+    if (f) readEnvFile(f, filename, priority);
+}
 
 void InitializeEnvFiles()
 {
@@ -582,6 +590,14 @@ void InitializeEnvFiles()
 #endif
     else
         initializeEnvFile(NULL, priority++); // load default rcfile
+#endif
+
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    if (!box64env.noenvfiles) {
+        BOXFILE* config = box_fopen_darwin_config();
+        if (config)
+            readEnvFile(config, "~/Library/Application Support/Box64/box64rc", priority++);
+    }
 #endif
 
     char* p = GetEnv(HOME);

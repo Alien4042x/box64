@@ -9,8 +9,11 @@ There are 3 types of Box64 builds: the regular Linux build and two Wine builds, 
 ### Configuration files
 
 In addition to environment variables, if you're using the regular Linux build, Box64 also looks for 2 places for rcfile by default: the system-wide `/etc/box64.box64rc` and user-specific `~/.box64rc`.
-While in WowBox64 or Box64EC, the configuration file is checked at `%USERPROFILE%/.box64rc` only.
-Settings priority follows this order (from highest to lowest): `~/.box64rc` > `/etc/box64.box64rc` > environment variables.
+Wine builds read `%USERPROFILE%/.box64rc`. Darwin builds also read
+`~/Library/Application Support/Box64/box64rc` for settings shared across prefixes.
+For a given executable, a section in the prefix file replaces the matching
+section in the shared file. Configuration files can override environment settings.
+On Linux, `~/.box64rc` takes priority over `/etc/box64.box64rc`.
 
 Example configuration:
 
