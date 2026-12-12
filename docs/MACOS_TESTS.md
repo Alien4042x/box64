@@ -31,8 +31,9 @@ BOX64_DYNAREC_STRONGMEM=1
 
 Restart the executable after each change. A launcher and its game can use
 different providers and profiles. In a separate diagnostic run, use
-`WINEDEBUG=-all,+loaddll` and `BOX64_LOG=2` to check the DLL loaded by the
-target process and the settings it reports. Disable tracing for timings.
+`WINEDEBUG=-all,+loaddll` to check the DLL loaded by the target process.
+Use `BOX64_LOG=2` to look for unsupported options. Some builds also log
+the applied settings. Disable tracing for timings.
 
 ## Applications and games
 
@@ -124,10 +125,22 @@ calls, omitting the final partial batch. These timings include translation
 throughout each run. Estimating savings would require a cache write, a
 verified load in a new process and a timed comparison including cache I/O.
 
-At the tested source revision, the Wine providers also ignore `BOX64_ARGS`
-and `BOX64_ARCH`. Pass arguments to Wine directly. When adapting a Linux
-profile, remove entire sections for other host architectures first.
-Otherwise their remaining settings can override the intended profile.
+### Selecting profiles by host architecture
+
+Both Darwin providers now honor `BOX64_ARCH` in a profile. It selects the
+**host** CPU, so `arm64` matches both x86 and x64 games on Apple Silicon.
+The filter applies to named sections, wildcards and shared defaults (`[*]`).
+Leave it out for a generic section. Pass launch arguments to Wine directly
+as the providers ignore `BOX64_ARGS`.
+
+The original application benchmarks used a build that ignored `BOX64_ARCH`.
+On such builds, remove entire sections for other architectures before
+importing a profile. Their remaining settings can otherwise take effect.
+
+We checked the updated parser with eight cases per provider, each with LF
+and CRLF line endings. All 32 cases selected the expected behavior in the
+arithmetic flags probe. Setting `BOX64_ARCH` in the process environment
+did not change selection.
 
 ## Build and measurement notes
 

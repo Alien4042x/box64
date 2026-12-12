@@ -324,8 +324,15 @@ static void applyCustomRules()
 static void trimStringInplace(char* s)
 {
     if (!s) return;
-    // trim right space/tab
     size_t len = strlen(s);
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    // Wine's box_fgets preserves the CR in Windows line endings.
+    if (len >= 2 && s[len - 2] == '\r' && s[len - 1] == '\n') {
+        len -= 2;
+        s[len] = '\0';
+    }
+#endif
+    // trim right space/tab
     while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\n'))
         s[--len] = '\0';
     // trim left space/tab
@@ -405,6 +412,21 @@ static void pushNewEntry(const char* name, box64env_t* env, int wildcard)
 
 static void internalApplyEnvFileEntry(const char* entryname, const box64env_t* env);
 
+static void finishEnvFileEntry(const char* name, box64env_t* env, int wildcard, int shared)
+{
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    if (shared && env->is_arch_overridden && *env->arch && strcasecmp(env->arch, ENV_ARCH)) {
+        freeEnv(env);
+        return;
+    }
+#endif
+    if (shared) {
+        internalApplyEnvFileEntry("*", env);
+    } else {
+        pushNewEntry(name, env, wildcard);
+    }
+}
+
 #ifdef ANDROID
 static int shm_open(const char *name, int oflag, mode_t mode) {
     return -1;
@@ -436,13 +458,8 @@ static void readEnvFile(BOXFILE* f, const char* filename, int priority)
         len = strlen(line);
         if (line[0] == '[' && strchr(line, ']')) {
             // new entry, push the previous one
-            if (current_name) {
-                if (current_is_shared) {
-                    internalApplyEnvFileEntry("*", &current_env);
-                } else {
-                    pushNewEntry(current_name, &current_env, current_is_wildcard);
-                }
-            }
+            if (current_name)
+                finishEnvFileEntry(current_name, &current_env, current_is_wildcard, current_is_shared);
             char* end = strchr(line, ']');
             memset(&current_env, 0, sizeof(current_env));
             current_env.priority = priority;
@@ -464,8 +481,10 @@ static void readEnvFile(BOXFILE* f, const char* filename, int priority)
             *strchr(key, '=') = '\0';
             trimStringInplace(key);
             trimStringInplace(val);
-#ifdef _WIN32
-#define VALID(a) a
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+#define VALID(a) ((a) || !strcmp(key, "BOX64_ARCH"))
+#elif defined(_WIN32)
+#define VALID(a) (a)
 #else
 #define VALID(a) 1
 #endif
@@ -541,11 +560,7 @@ static void readEnvFile(BOXFILE* f, const char* filename, int priority)
     }
     // push the last entry
     if (current_name) {
-        if (current_is_shared) {
-            internalApplyEnvFileEntry("*", &current_env);
-        } else {
-            pushNewEntry(current_name, &current_env, current_is_wildcard);
-        }
+        finishEnvFileEntry(current_name, &current_env, current_is_wildcard, current_is_shared);
         box_free(current_name);
     }
     box_fclose(f);
