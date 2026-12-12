@@ -3,19 +3,13 @@
 #include <string.h>
 
 #include "os.h"
+#include "darwin_pe_cache.h"
 #include "dynarec_private.h"
 #include "emu/x64run_private.h"
 #include "dynablock_private.h"
 #include "dynarec_arch.h"
 #include "custommem.h"
 #include "debug.h"
-
-#define RELOC_TBL64C        1
-#define RELOC_TBL64ADDR     2
-#define RELOC_TBL64RETENDBL 3
-#define RELOC_CANCELBLOCK   4
-#define RELOC_TBL64TBLJMPH  5
-#define RELOC_TBL64TBLJMPL  6
 
 typedef union reloc_s {
     uint8_t type;
@@ -100,26 +94,28 @@ void AddRelocCancelBlock(dynarec_native_t* dyn, int ninst, int pass)
     dyn->relocs[dyn->reloc_size++] = reloc.x;
 }
 
+// A persisted literal may only reference an address in this same mapping.
+static int reloc_in_mapping(uintptr_t ip, uintptr_t addr, uintptr_t* start)
+{
+    size_t span;
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    if (!DarwinCacheRegion(ip, start, &span)) return 0;
+#else
+    if (!IsAddrFileMapped(ip, NULL, start)) return 0;
+    span = SizeFileMapped(ip);
+#endif
+    return addr >= *start && addr - *start < span && addr - *start <= UINT32_MAX;
+}
+
 void AddRelocTable64Addr(dynarec_native_t* dyn, int ninst, uintptr_t addr, int pass)
 {
     if(!dyn->need_reloc)
         return;
     if(isTable64(dyn, addr))
         return; // no need, already handled
-    // check if addr is in the same mmap area
-    // else, use a cancel block instead
     uintptr_t start;
-    int ok = 1;
-    if(!IsAddrFileMapped(dyn->start, NULL, &start))
-        ok = 0;
-    else {
-        uintptr_t end = start + SizeFileMapped(dyn->start);
-        if(addr<start || addr>=end)
-            ok = 0;
-        if(ok && ((addr-start)>=0x100000000LL))
-            ok = 0;
-    }
-    if(!ok) return AddRelocCancelBlock(dyn, ninst, pass);
+    if (!reloc_in_mapping(dyn->start, addr, &start))
+        return AddRelocCancelBlock(dyn, ninst, pass);
     if(pass<3) {
         dyn->reloc_size++;
         return;
@@ -137,20 +133,9 @@ void AddRelocTable64JmpTbl(dynarec_native_t* dyn, int ninst, uintptr_t addr, int
         return;
     if(isTable64(dyn, getJumpTableAddress64(addr)))
         return; // no need, already handled
-    // check if addr is in the same mmap area
-    // else, use a cancel block instead
     uintptr_t start;
-    int ok = 1;
-    if(!IsAddrFileMapped(dyn->start, NULL, &start))
-        ok = 0;
-    else {
-        uintptr_t end = start + SizeFileMapped(dyn->start);
-        if(addr<start || addr>=end)
-            ok = 0;
-        if(ok && ((addr-start)>=0x100000000LL))
-            ok = 0;
-    }
-    if(!ok) return AddRelocCancelBlock(dyn, ninst, pass);
+    if (!reloc_in_mapping(dyn->start, addr, &start))
+        return AddRelocCancelBlock(dyn, ninst, pass);
     if(pass<3) {
         dyn->reloc_size+=2;
         return;

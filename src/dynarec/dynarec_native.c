@@ -544,6 +544,10 @@ dynablock_t* CreateEmptyBlock(uintptr_t addr, int is32bits, int is_new) {
     return block;
 }
 
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+#include "pe_cache.inc"
+#endif
+
 dynablock_t* FillBlock64(uintptr_t addr, int is32bits, int inst_max, int is_new, int noalt) {
     /*
         A Block must have this layout:
@@ -600,6 +604,15 @@ dynablock_t* FillBlock64(uintptr_t addr, int is32bits, int inst_max, int is_new,
     protectDB(addr, 1);
     if(box64_pagesize>4096)
         prot = getProtection_fast(addr);    // update protection as it might got a NEVERCLEAN tag because of the protectDB for large pagesize
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    pe_module* cacheable = pe_count && is_new && !noalt && !altjump && !is_inhotpage
+        && !(prot & PROT_NEVERCLEAN) && is32bits == (PE_BITS == 32)
+        && inst_max == MAX_INSTS ? pe_select(addr) : NULL;
+    if (cacheable) {
+        dynablock_t* cached=pe_restore(cacheable, addr);
+        if (cached) return cached;
+    }
+#endif
     // init the helper
     dynarec_native_t helper = {0};
     dynarec_native_t* dyn = &helper;
@@ -629,7 +642,11 @@ dynablock_t* FillBlock64(uintptr_t addr, int is32bits, int inst_max, int is_new,
     helper.end = addr + SizeFileMapped(addr);
     if(helper.end == helper.start)  // that means there is no mmap with a file associated to the memory
         helper.end = (uintptr_t)~0LL;
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    helper.need_reloc = cacheable && cacheable->writing;
+#else
     helper.need_reloc = IsAddrNeedReloc(addr);
+#endif
     size_t native_size = 0;
     size_t insts_rsize = 0;
     size_t arch_size = 0;
@@ -1087,6 +1104,9 @@ dynablock_t* FillBlock64(uintptr_t addr, int is32bits, int inst_max, int is_new,
         }
         #endif
     }
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    if (cacheable && helper.need_reloc) pe_save(cacheable, block, insts_rsize, helper.native_size);
+#endif
     if(altjump) block->x64_addr = (void*)old_addr; // set the not-alt addr if a shadow jump was used
     redundant_helper = current_helper = NULL;
     //block->done = 1;

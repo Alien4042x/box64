@@ -173,7 +173,10 @@ extern char* ftrace_name;
     BOOLEAN(BOX64_DYNAREC, dynarec, 0, 1, 0)
 #endif
 
-#ifdef WINLATOR_GLIBC
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+#define ENVSUPER4() \
+    INTEGER(BOX64_DYNACACHE, dynacache, 0, 0, 2, 1, 0)
+#elif defined(WINLATOR_GLIBC)
 #define ENVSUPER4() \
     INTEGER(BOX64_DYNACACHE, dynacache, 0, 0, 2, 0, 0)
 #else

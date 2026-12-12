@@ -12,6 +12,7 @@
 #include "debug.h"
 #include "os.h"
 #include "custommem.h"
+#include "darwin_pe_cache.h"
 #include "dynablock.h"
 #include "env.h"
 #include "emu/x64emu_private.h"
@@ -305,12 +306,24 @@ static NTSTATUS invalidate_mapped_section(PVOID addr)
         return ret;
 
     base = mem_info.AllocationBase;
+#ifdef WOWBOX64_DARWIN_WINE
+    // After unmap there may no longer be an allocation. Do not construct
+    // a range from address zero up to the end of the free region.
+    if (!base || mem_info.State == MEM_FREE) {
+        DarwinCacheUnmap((uintptr_t)addr, 1);
+        unprotectDB((uintptr_t)mem_info.BaseAddress, mem_info.RegionSize, 1);
+        return STATUS_SUCCESS;
+    }
+#endif
     size = (char*)mem_info.BaseAddress + mem_info.RegionSize - (char*)base;
 
     while (!NtQueryVirtualMemory(NtCurrentProcess(), (char*)base + size, MemoryBasicInformation, &mem_info, sizeof(mem_info), NULL) && mem_info.AllocationBase == base) {
         size += mem_info.RegionSize;
     }
 
+#ifdef WOWBOX64_DARWIN_WINE
+    DarwinCacheUnmap((uintptr_t)base, size);
+#endif
     unprotectDB((uintptr_t)base, (DWORD64)size, 1);
     return STATUS_SUCCESS;
 }
@@ -651,6 +664,9 @@ NTSTATUS WINAPI BTCpuProcessInit(void)
     RtlInitializeCriticalSection(&box64_context.mutex_lock);
 
     InitX64Trace(&box64_context);
+#ifdef WOWBOX64_DARWIN_WINE
+    DarwinCacheInit();
+#endif
 
     return STATUS_SUCCESS;
 }

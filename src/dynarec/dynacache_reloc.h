@@ -18,6 +18,13 @@
 #error Unsupported architecture
 #endif
 
+#define RELOC_TBL64C        1
+#define RELOC_TBL64ADDR     2
+#define RELOC_TBL64RETENDBL 3
+#define RELOC_CANCELBLOCK   4
+#define RELOC_TBL64TBLJMPH  5
+#define RELOC_TBL64TBLJMPL  6
+
 void AddRelocTable64Const(dynarec_native_t* dyn, int ninst, native_consts_t C, int pass);
 void AddRelocTable64Addr(dynarec_native_t* dyn, int ninst, uintptr_t addr, int pass);
 void AddRelocTable64RetEndBlock(dynarec_native_t* dyn, int ninst, uintptr_t addr, int pass);

@@ -8,6 +8,7 @@
 #include "box64ec_private.h"
 #include "box64context.h"
 #include "custommem.h"
+#include "darwin_pe_cache.h"
 #include "debug.h"
 #include "env.h"
 #include "os.h"
@@ -318,6 +319,9 @@ void WINAPI NotifyUnmapViewOfSection(void* address, BOOL is_post, NTSTATUS statu
     if (is_post || !thread || thread->internal_map_depth)
         return;
     if (get_allocation_range(address, &start, &length)) {
+#ifdef BOX64EC_DARWIN_WINE
+        DarwinCacheUnmap(start, length);
+#endif
         drop_blocks(start, length);
         mutex_lock(&my_context->mutex_dyndump);
         VolatileFenceRemoveMetadataRange(start, start + length);

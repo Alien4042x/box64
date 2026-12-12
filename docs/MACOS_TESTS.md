@@ -113,17 +113,17 @@ between settings in each probe on the same provider.
 
 ## Disk cache and profile compatibility
 
-[DynaCache](USAGE.md#box64_dynacache) is part of standalone Box64. Both
-Wine providers reported `unsupported BOX64_DYNACACHE=1`. They reuse JIT
-blocks in memory during the process lifetime. Faster repeat launches do
-not demonstrate disk cache reuse.
+The builds used for the profile comparisons above rejected
+`BOX64_DYNACACHE=1`. Both providers used the in-process JIT. The newer
+[Darwin disk cache](DARWIN_DYNACACHE.md) is opt-in and has separate
+measurements for recording, restoration and disabled runs.
 
 A separate instrumented build measured cumulative time in `FillBlock64`.
 The medians of two runs were 137 ms for the shader compile, 447 ms for
 OpenTTD x86 and 220 ms for OpenTTD x64. Counters were sampled every 64
 calls, omitting the final partial batch. These timings include translation
-throughout each run. Estimating savings would require a cache write, a
-verified load in a new process and a timed comparison including cache I/O.
+throughout each run. They are an estimate of translation cost. Actual
+savings also depend on eligible blocks, validation and file I/O.
 
 ### Selecting profiles by host architecture
 

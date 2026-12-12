@@ -168,6 +168,10 @@ Enable the emulation of x86 strong memory model. Available in WowBox64 and Box64
 
 ### BOX64_DYNACACHE
 
+On macOS, both Wine providers default to `0`. Use the
+[Darwin launcher and cache guide](DARWIN_DYNACACHE.md). The defaults,
+folder and tuning options below describe standalone Box64.
+
 Enable/disable the Dynamic Recompiler Cache (a.k.a DynaCache). This option defaults to 1 (enable). DynaCache writes files to the home folder by default, and keeps its folder below BOX64_DYNACACHE_LIMIT when generating new cache files.
 
  * 0: Disable DynaCache.

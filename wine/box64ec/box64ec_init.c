@@ -10,6 +10,7 @@
 #include "sysinfo.h"
 #include "box64context.h"
 #include "custommem.h"
+#include "darwin_pe_cache.h"
 #include "hostext.h"
 #include "rbtree.h"
 #include "box64ec_private.h"
@@ -103,5 +104,8 @@ NTSTATUS WINAPI ProcessInit(void)
     RtlInitializeCriticalSection(&Box64EC_Context.mutex_thread);
     RtlInitializeCriticalSection(&Box64EC_Context.mutex_bridge);
     RtlInitializeCriticalSection(&Box64EC_Context.mutex_lock);
+#ifdef BOX64EC_DARWIN_WINE
+    DarwinCacheInit();
+#endif
     return STATUS_SUCCESS;
 }

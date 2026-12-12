@@ -64,8 +64,7 @@ host page size alongside the 4 KiB Windows guest page size. Darwin-specific
 build options default to `OFF` and the upstream Linux build remains available.
 See the [upstream build guide](docs/COMPILE.md) for standalone Box64 and Box32.
 
-The Wine providers keep translated code in memory. The disk-backed DynaCache
-options in the usage guide apply to standalone Box64.
+See the [optional disk cache for Windows programs](docs/DARWIN_DYNACACHE.md).
 
 ## Validation
 
