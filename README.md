@@ -69,6 +69,8 @@ options in the usage guide apply to standalone Box64.
 
 ## Validation
 
+See [macOS profile tests and measurements](docs/MACOS_TESTS.md).
+
 Focused tests on native ARM64 Wine 11.23 covered x86 and x86-64 JIT execution
 and self-modifying code. WoW64 checks also covered suspend and resume, XMM and
 YMM state, precise access faults and remapping on 4 KiB and 16 KiB hosts.
