@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // ARM64 Wine PE translations. Included by dynarec_native.c on Darwin.
-// The host launcher authenticates and publishes generations. The input is
-// mapped as read-only data, never executed or patched in place.
+// Both the native companion and the optional test launcher authenticate
+// generations. Read-only inputs are never executed or patched in place.
 #include <winternl.h>
 #include "wine/compiler.h"
 #include "darwin_pe_cache.h"
+#include "darwin_cache_host.h"
+#include "../../wine/wow64/darwin_host_geometry.h"
 
 NTSTATUS WINAPI NtAreMappedFilesTheSame(void*, void*);
 NTSTATUS WINAPI NtCreateSection(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*, LARGE_INTEGER*, ULONG, ULONG, HANDLE);
@@ -15,7 +17,7 @@ void WINAPI A_SHAInit(void*);
 void WINAPI A_SHAUpdate(void*, const unsigned char*, ULONG);
 void WINAPI A_SHAFinal(void*, void*);
 
-#define PE_LIMIT (32u << 20)
+#define PE_LIMIT DARWIN_CACHE_LIMIT
 #define PE_SLOTS (1u << 17)
 #define PE_VERSION 2u
 #define PE_MODULES 5 // main image and at most four explicitly selected DLLs
@@ -37,7 +39,7 @@ typedef struct {
     uint32_t total, rva, guest, native, prefix, instructions;
     uint32_t literals, instbytes, arch, returns, relocs, hash;
 } pe_record;
-_Static_assert(sizeof(pe_header) == 88 && sizeof(pe_record) == 48, "cache layout");
+_Static_assert(sizeof(pe_header) == DARWIN_CACHE_HEADER && sizeof(pe_record) == 48, "cache layout");
 typedef struct {
     uintptr_t base;
     uint32_t image, first, last;
@@ -55,7 +57,7 @@ static uint64_t pe_options(void)
 {
     uint64_t x = 14695981039346656037ull;
 #define INTEGER(NAME, name, def, min, max, wine, dc)                                                                 \
-    if ((wine) && strcmp(#NAME, "BOX64_DYNACACHE")) {                                                                \
+    if ((wine) && strcmp(#NAME, "BOX64_DYNACACHE") && strcmp(#NAME, "BOX64_LOG")) {                                  \
         x ^= (uint64_t)box64env.name;                                                                                \
         x *= 1099511628211ull;                                                                                       \
     }
@@ -272,24 +274,11 @@ static int pe_valid(const pe_module* p, const pe_record* r, size_t left)
     return pe_relocs(p, r, (const uint32_t*)(cr + r->returns), table, 0);
 }
 
-static int pe_load(pe_module* p, unsigned id)
+static int pe_decode(pe_module* p, const unsigned char* buf, size_t size)
 {
-    if (!pe_setting(id, "IN")) return 0;
-    size_t size;
-    const unsigned char* buf = pe_map(id, "IN", &size);
-    if (!buf) return -1;
-    // The launcher already checked the HMAC. Check the exact staged bytes.
-    uint64_t sha[32];
-    unsigned char digest[20];
-    char check[41];
-    A_SHAInit(sha);
-    A_SHAUpdate(sha, buf, size);
-    A_SHAFinal(sha, digest);
-    for (int i = 0; i < 20; ++i)
-        sprintf(check + 2 * i, "%02x", (unsigned)digest[i]);
-    const char* pin = pe_setting(id, "PIN");
+    if (size < sizeof(pe_header) || size > PE_LIMIT) return -1;
     const pe_header* h = (const void*)buf;
-    if (!pin || strcmp(pin, check) || h->magic != 0x43445042 || h->version != PE_VERSION || h->bits != PE_BITS
+    if (h->magic != 0x43445042 || h->version != PE_VERSION || h->bits != PE_BITS
         || h->pages != box64_pagesize || h->features != cpuext.x || h->reserved || h->used != size || !h->entries
         || h->entries > PE_SLOTS / 2 || !h->text_start || h->text_end <= h->text_start || h->image_size < h->text_end)
         goto fail;
@@ -321,6 +310,26 @@ bad:
     p->index = NULL;
     p->input = NULL;
 fail:
+    return -1;
+}
+
+static int pe_load(pe_module* p, unsigned id)
+{
+    if (!pe_setting(id, "IN")) return 0;
+    size_t size;
+    const unsigned char* buf = pe_map(id, "IN", &size);
+    if (!buf) return -1;
+    // The launcher already checked the HMAC. Check the exact staged bytes.
+    uint64_t sha[32];
+    unsigned char digest[20];
+    char check[41];
+    A_SHAInit(sha);
+    A_SHAUpdate(sha, buf, size);
+    A_SHAFinal(sha, digest);
+    for (int i = 0; i < 20; ++i)
+        sprintf(check + 2 * i, "%02x", (unsigned)digest[i]);
+    const char* pin = pe_setting(id, "PIN");
+    if (pin && !strcmp(pin, check) && pe_decode(p, buf, size) > 0) return 1;
     NtUnmapViewOfSection(NtCurrentProcess(), (void*)buf);
     return -1;
 }
@@ -359,20 +368,153 @@ static int pe_bind(pe_module* p, uintptr_t base)
     return 1;
 }
 
+// The Unix helper is shared by Box64EC and WowBox64. Only slot zero is safe
+// to call until the helper has acknowledged our ABI.
+static NTSTATUS (WINAPI *pe_unix)(UINT64, unsigned, void*);
+static UINT64 pe_host;
+static unsigned pe_pid;
+static pe_header pe_read_stats;
+
+static int pe_connect(void)
+{
+    UNICODE_STRING name;
+    HMODULE ntdll;
+    RtlInitUnicodeString(&name, L"ntdll.dll");
+    if (LdrGetDllHandle(NULL, 0, &name, &ntdll)) return 0;
+    void** dispatch = RtlFindExportedRoutineByName(ntdll, "__wine_unix_call_dispatcher");
+    if (!dispatch || !*dispatch) return 0;
+    pe_unix = *dispatch;
+
+    UINT64 result[2] = {0};
+    RtlInitUnicodeString(&name, L"libwowbox64");
+    // Wine MemoryWineLoadUnixLibByName.
+    if (NtQueryVirtualMemory(NtCurrentProcess(), &name, (MEMORY_INFORMATION_CLASS)1002,
+                             result, sizeof(result), NULL) || !result[1]) return 0;
+    struct wowbox64_host_geometry probe = {.size = sizeof(probe), .version = DARWIN_CACHE_ABI};
+    if (pe_unix(result[1], DARWIN_CACHE_QUERY, &probe) || !probe.native_pid) return 0;
+    pe_host = result[1];
+    pe_pid = probe.native_pid;
+    return 1;
+}
+
+// Hash the on-disk PE files, not their ASLR-dependent in-memory bytes. All
+// DOS paths are resolved by Wine. No drive mapping or ASCII conversion is needed.
+static void* pe_file_view(const WCHAR* path, uint64_t* length)
+{
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    FILE_STANDARD_INFORMATION info;
+    IO_STATUS_BLOCK io;
+    HANDLE sec;
+    NTSTATUS st = NtQueryInformationFile(f, &io, &info, sizeof(info), FileStandardInformation);
+    if (!st && info.EndOfFile.QuadPart > 0 && info.EndOfFile.QuadPart <= UINT32_MAX)
+        st = NtCreateSection(&sec, SECTION_MAP_READ, NULL, NULL, PAGE_READONLY, SEC_COMMIT, f);
+    else st = -1;
+    NtClose(f);
+    if (st) return NULL;
+    void* v = NULL;
+    SIZE_T size = 0;
+    st = NtMapViewOfSection(sec, NtCurrentProcess(), &v, 0, 0, NULL, &size, 2, 0, PAGE_READONLY);
+    NtClose(sec);
+    if (st) return NULL;
+    if (size < (size_t)info.EndOfFile.QuadPart) {
+        NtUnmapViewOfSection(NtCurrentProcess(), v);
+        return NULL;
+    }
+    *length = info.EndOfFile.QuadPart;
+    return v;
+}
+
+static int pe_start_native(uintptr_t base)
+{
+    extern IMAGE_DOS_HEADER __ImageBase;
+    WCHAR provider[1024] = {0}, exe[2048] = {0};
+    DWORD n = GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
+    DWORD d = GetModuleFileNameW((HMODULE)&__ImageBase, provider, ARRAYSIZE(provider));
+    if (!n || n >= ARRAYSIZE(exe) || !d || d >= ARRAYSIZE(provider) || !pe_connect()) return 0;
+    struct darwin_cache_request req = {
+        .size = sizeof(req), .version = DARWIN_CACHE_ABI, .bits = PE_BITS, .pages = box64_pagesize,
+        .mode = BOX64ENV(dynacache), .path_bytes = n * sizeof(WCHAR), .path = exe
+    };
+    void* e = pe_file_view(exe, &req.exe_size);
+    void* dll = pe_file_view(provider, &req.provider_size);
+    req.exe = e;
+    req.provider = dll;
+    int ok = e && dll && !pe_unix(pe_host, DARWIN_CACHE_OPEN, &req);
+    if (e) NtUnmapViewOfSection(NtCurrentProcess(), e);
+    if (dll) NtUnmapViewOfSection(NtCurrentProcess(), dll);
+    if (!ok) return 0;
+
+    pe_module* p = &pe_modules[0];
+    p->stats = &pe_read_stats;
+    int loaded = req.input ? pe_decode(p, req.input, req.input_size) : 0;
+    p->stats->invalid = req.rejected || loaded < 0;
+    if (loaded <= 0 && req.mode == 1) {
+        p->slots = PE_SLOTS;
+        p->index = WinCalloc(p->slots, sizeof(*p->index));
+        p->writing = p->index != NULL;
+    }
+    if (!pe_bind(p, base) && !p->base) return 0;
+    if (p->writing) {
+        req.exe = req.provider = NULL;
+        if (pe_unix(pe_host, DARWIN_CACHE_PREPARE, &req) || !req.output) return 0;
+        p->stats = req.output;
+        *p->stats = pe_read_stats;
+    }
+    pe_count = 1;
+    printf_log(LOG_INFO, "Darwin DynaCache start pid=%u bits=%u mode=%u pages=%u state=%s invalid=%u\n",
+               pe_pid, PE_BITS, req.mode, req.pages,
+               p->writing ? "record" : (pe_active(p) ? "restore" : "miss"), p->stats->invalid);
+    return 1;
+}
+
+// Wine calls the post notification after stopping other threads. Never
+// block on a lock whose owner may have gone away during process shutdown.
+#ifdef BOX64EC
+__declspec(dllexport) void WINAPI ProcessTerm(HANDLE process, BOOL after, NTSTATUS status)
+#else
+__declspec(dllexport) void WINAPI BTCpuProcessTerm(HANDLE process, BOOL after, NTSTATUS status)
+#endif
+{
+    if (process || !after || status || !pe_host || !pe_count) return;
+    if (mutex_trylock(&my_context->mutex_dyndump)) return;
+    pe_module* p = &pe_modules[0];
+    __atomic_store_n(&p->detached, 1, __ATOMIC_RELEASE);
+    pe_header* h = p->stats;
+    pe_header done = *h;
+    UINT64 host = pe_host;
+    pe_host = 0;
+    mutex_unlock(&my_context->mutex_dyndump);
+
+    int committed = 0;
+    if (done.entries) {
+        // Only portable header fields belong to the authenticated generation.
+        memset(&h->hits, 0, sizeof(*h) - offsetof(pe_header, hits));
+        struct darwin_cache_commit c = { .size = sizeof(c), .version = DARWIN_CACHE_ABI, .used = done.used };
+        committed = !pe_unix(host, DARWIN_CACHE_COMMIT, &c);
+    }
+    printf_log(LOG_INFO, "Darwin DynaCache end pid=%u stored=%u hits=%u changed=%u misses=%u skipped=%u invalid=%u full=%u published=%u\n",
+               pe_pid, done.entries, done.hits, done.changed, done.misses, done.skipped, done.invalid, done.full, committed);
+}
+
 void DarwinCacheInit(void)
 {
     if (!BOX64ENV(dynacache) || !BOX64ENV(dynarec) || BOX64ENV(dynarec_dump) || box64env.dynarec_test
         || BOX64ENV(dynarec_dirty))
         return;
-    char name[1024] = { 0 };
-    DWORD n = GetModuleFileNameA(NULL, name, sizeof(name));
+    uintptr_t base = *(uintptr_t*)((char*)NtCurrentTeb()->ProcessEnvironmentBlock + 0x10);
     const char* expected = pe_setting(0, "NAME");
     if (!expected) {
-        printf_log(LOG_INFO, "Darwin PE cache requires pe_run.py staging\n");
+        if (!pe_start_native(base))
+            printf_log(LOG_INFO, "Darwin DynaCache unavailable, continuing with normal JIT\n");
         return;
     }
+    // A staged launch is limited to the exact image selected by the test
+    // launcher. Its child processes may inherit the staging variables.
+    char name[1024] = { 0 };
+    DWORD n = GetModuleFileNameA(NULL, name, sizeof(name));
     if (!n || n >= sizeof(name) || strcasecmp(expected, name)) return;
-    uintptr_t base = *(uintptr_t*)((char*)NtCurrentTeb()->ProcessEnvironmentBlock + 0x10);
     for (unsigned i = 0; i < PE_MODULES; ++i) {
         pe_module* p = &pe_modules[i];
         if (i) {

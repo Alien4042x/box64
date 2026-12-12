@@ -1,156 +1,156 @@
 # Disk cache for Windows code on Apple Silicon
 
-Box64EC (x64) and WowBox64 (x86 under WoW64) can reuse translations from
-a previous process. The default is **off**. Start with a single trusted
-program and measure its usual workload. Compiling a shader with a CPU tool
-and rendering a game exercise different paths. This cache only handles CPU
-translations. It leaves DXMT shaders, application data and Wine arguments
-alone.
+Box64EC (Windows x64) and WowBox64 (Windows x86 under WoW64) can reuse
+translated CPU code in another process. Enable it **per executable**.
+The default is off. Games keep their normal Wine command line and renderer.
+DXMT shader storage and application caches are separate.
 
-## Try it
+## Enable it for one application
 
-Use Python 3.11 or later, a dedicated Wine prefix with the default `Z:`
-mapping to `/`, and short ASCII paths. Install both [Darwin providers](../README.md#build)
-in a private copy of native ARM64 Wine before creating the prefix. The
-provider in the prefix's `system32` must match that runtime.
+Install all three files from the same [Darwin build](../README.md#build).
+Both providers use the native macOS companion `libwowbox64.so` for storage.
+Use a prefix with the corresponding providers in `system32`.
 
-From the repository root, set the paths and run the same command twice.
-Pass the program's usual arguments after the EXE.
+Add a section to `~/Library/Application Support/Box64/box64rc`. For one
+prefix, use `%USERPROFILE%\.box64rc` instead. A matching prefix section
+takes precedence over the shared one.
 
-```sh
-export WINEPREFIX="$HOME/wine-test/prefix"
-wine_bin="$HOME/wine-test/runtime/bin/wine"
-program="$HOME/wine-test/benchmark.exe"
-store="$HOME/Library/Caches/Box64/pe-test"
-
-BOX64_DYNACACHE=1 python3 wine/darwin-cache/pe_run.py \
-    --wine "$wine_bin" --store "$store" "$program"
+```ini
+[openttd.exe]
+BOX64_DYNACACHE=1
 ```
 
-| Effective value | Behavior with the launcher |
+Restart the application normally. No extra launcher or Python installation
+is needed. Each process looks up its own EXE name. For a game started by a
+launcher, configure the game's EXE. An x86 and an x64 executable with the
+same name match the same section but have separate cache files.
+
+| Value | Behavior |
 | --- | --- |
-| `0` | Run without using the disk cache. This is the provider default. |
-| `1` | Read a compatible generation. On a miss, record eligible blocks and publish after successful exit. |
-| `2` | Read only. Missing or incompatible blocks use the normal JIT. |
+| `0` | Use the in-process JIT only. This is the default. |
+| `1` | Restore a compatible generation, or record eligible blocks on a miss. |
+| `2` | Read only. Missing or incompatible blocks take the ordinary JIT path. |
 
-You can also put `BOX64_DYNACACHE=1` in the program's [profile](../README.md#game-profiles)
-and omit the environment setting. The launcher is required for disk I/O.
-Running Wine directly keeps the usual in-process JIT even with the option set.
-Standalone Box64's cache format, compression and directory settings are separate.
+Use `BOX64_LOG=1` to see the provider's `Darwin DynaCache` lines.
 
-* On the first run, look for `published: true` and a positive `stored` count.
-* On the next run, look for `input: "verified"`, `hits > 0` and `invalid: 0`.
-  Each hit counts a restored block requested by the JIT. It does not count
-  every execution of that block. Verify the program's output as well.
-* `changed` counts blocks that failed the guest-byte or protection checks.
-  Relocating an x86 image often changes absolute addresses in its instructions.
-* To include a DLL, pass `--module "/absolute/path/to/engine.dll"` before
-  the EXE on both runs. Up to four matching-architecture DLLs have separate
-  records. Wine checks backing-file identity, including when two DLLs share
-  a name. An `unbound` result supplies no evidence of a restore.
+* The first process should report `state=record`, positive `stored` and
+  `published=1` at shutdown. A very small executable may have no eligible blocks.
+* The next process should have a different PID, `state=restore`, positive
+  `hits` and `invalid=0`. Each hit counts a restored block requested by the JIT.
+* `changed` counts blocks that failed guest-byte or protection checks.
+  Relocating an x86 image often changes absolute addresses in instructions.
+* `unavailable` means the provider continued with normal translation. Check
+  that the native companion matches the providers and the cache directory
+  is writable by its owner. A read-only miss is normal on a fresh install.
 
-## Scope and failure handling
+## Storage and limits
 
-Only the selected process image and explicitly selected DLLs participate.
-The provider accepts eligible blocks from non-writable executable `.text`
-sections. Anonymous JIT code, blocks requiring continuous checks and
-unsupported relocations take the ordinary path. Unmapping an image retires
-its slot for the rest of the process. A generation holds at most 32 MiB
-and 65,536 blocks per image. A hit does not append new blocks to the file.
+The private directory is `~/Library/Caches/Box64-PE`. With the application
+closed, removing this directory clears all native generations and the
+local authentication key. Disabling a profile leaves existing files intact.
 
-The launcher keys generations by prefix, Wine and image paths, image and
-provider SHA-256 digests, and page-mode selection. Each provider also checks
-the format, CPU features, page size, effective options and image layout.
-The input is mapped read-only. Before publishing a block to the running
-process, the provider checks the guest bytes, reconstructs the local JIT
-metadata, applies supported relocations and flushes the instruction cache.
+Files are separated by Wine prefix, executable path, guest architecture and
+page size. The native companion uses HMAC-SHA256 with a local random key,
+binding each file to the EXE and provider file digests. The provider also
+checks CPU features, effective translation settings and the PE layout.
+Use trusted programs. Other code running under your account may have
+access to the store and its key. Never import someone else's cache.
 
-**Use only trusted programs and a private, owner-only store.** A generation
-contains native machine code. A local HMAC-SHA256 key authenticates stored
-files. A program running as your user may have access to that key and to
-the temporary files. Never import someone else's cache. Keep one launch
-per executable and store active at a time. To clear old generations, stop
-the test programs and remove their private store.
+Only eligible blocks from the main EXE's read-only executable `.text`
+section participate in direct launches. The provider skips anonymous code,
+blocks requiring continuous checks and unsupported relocations. During
+restore it checks guest bytes, reconstructs the JIT metadata, applies
+supported relocations and flushes the instruction cache. The input file
+is mapped read-only. Reconstructed code runs from the JIT allocator.
 
-There is no default time limit. For unattended tests only, `--timeout 50`
-limits the child process group to 50 seconds. An unsuccessful exit discards
-the current recording. With an explicit `BOX64_DYNACACHE=1`, a timeout
-also moves verified inputs aside as `.timeout` files. The next launch
-can record a fresh generation. The launcher never automatically retries
-the application. Read-only mode leaves the generation intact.
+A generation holds up to 32 MiB and 65,536 blocks. A compatible hit does
+not append more blocks. Recording uses an unlinked scratch file. Wine's
+process termination notification triggers a write to a temporary file
+and an atomic rename. Forced termination before this notification leaves
+the previous file intact. The notification reports the status of the
+shutdown request. Check program output independently. There is no
+automatic retry, launch timeout or global pruning in the native path.
 
-## Reproduce the checks
+Standalone Linux Box64 tracks file mappings on load and serializes them on
+unmap or exit. The Darwin providers use Wine's process and image callbacks
+instead. The two formats and their directory and compression options differ.
 
-The host tests use temporary files. The integration suite requires LLVM-MinGW
-on PATH, the private runtime at `$root/runtime`, and a fresh prefix at
-`$root/prefix`. It declines to override an existing profile.
+## Verification and optional test launcher
+
+Tests require Python 3.11+, LLVM-MinGW on PATH and a disposable copy of
+Wine at `$root/runtime` containing the two providers and native helper
+listed in the build guide. Use a fresh prefix and no existing host profile.
 
 ```sh
-python3 -B wine/darwin-cache/test_cache.py
 root="$HOME/wine-test"
 WINEPREFIX="$root/prefix" "$root/runtime/bin/wine" wineboot -i
 WINEPREFIX="$root/prefix" "$root/runtime/bin/wineserver" -w
+python3 -B wine/darwin-cache/direct_test.py "$root"
+python3 -B wine/darwin-cache/test_cache.py
 python3 -B wine/darwin-cache/integration.py "$root"
 ```
 
-The suite compiles x86 and x64 probes, verifies the provider and main
-image in the Wine loader log, and checks 768 arithmetic flag cases per
-flags run. It exercises disabled and read-only modes, profile changes,
-corrupt input, a replacement generation, DLL identity and DLL reload.
-Results are saved under `probe-*/results.jsonl`. Use a 4 KiB test runtime
-for these small probes. On 16 KiB hosts a tiny x86 image can share a page
-with writable data and have no eligible blocks.
+The direct test launches Wine with a temporary home. It verifies both guest
+architectures, profile precedence, a child launched by a parent of the
+other architecture, changed options and damaged input. The CPU probe
+checks 768 arithmetic flag cases per run. Use a 4 KiB test runtime for these
+small probes. At 16 KiB a tiny x86 image can share a page with writable data.
 
-## Measurements on an Apple M4 Pro
+The optional [test launcher](../wine/darwin-cache/pe_run.py) still supports
+a separate private store, an explicit `--timeout` and up to four selected
+DLLs via `--module`. It requires short ASCII paths and the default `Z:`
+mapping. Its timeout handling and success checks apply only to that tool.
+Its generations are independent of normal Wine launches.
 
-These runs used macOS 27.0, native ARM64 Wine 11.23, a Release build from
-the fork and the main EXE only. Each row used a fresh store, one recording,
-then four new Wine client processes in the order off, read/write, read-only,
-off. Each pair shows **off → restore** medians, two samples per side.
-The recording column is a single run. The server was either restarted
-before every launch or kept running after a small CPU probe. The macOS
-file cache was left intact in both groups.
+## Direct Wine measurements on an Apple M4 Pro
+
+The [30 individual observations](darwin-dynacache-direct.csv) used macOS
+27.0, native ARM64 Wine 11.23 and a Release build from this fork. Only the
+shared EXE profile selected the cache mode. Wine started the application
+directly. The Wine loader log confirmed the provider in each process.
+
+Each row starts with a fresh store and one recording in mode 1. Four new
+processes then used modes 0, 1, 2 and 0 in that order. Pairs below show
+**off → restore** medians, two samples per side. The Wine server was either
+restarted before every launch or kept running after a small CPU probe. The
+macOS file cache was left intact. Results are specific to these programs.
 
 | Wine server | Workload | Record (s) | Start or compile (s) | CPU (s) | Peak footprint (MiB) | Peak RSS (MiB) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Restarted | OpenTTD x86 | 2.771 | 2.547 → 2.472 | 2.681 → 2.617 | 200.54 → 200.54 | 246.31 → 256.80 |
-| Restarted | OpenTTD x64 | 2.199 | 2.192 → 2.070 | 2.367 → 2.327 | 188.52 → 190.38 | 235.93 → 247.27 |
-| Restarted | Shader x64 | 0.945 | 0.953 → 0.855 | 0.237 → 0.190 | 65.54 → 65.46 | 71.01 → 78.84 |
-| Running | OpenTTD x86 | 1.872 | 1.153 → 3.652 | 2.603 → 2.768 | 199.42 → 199.89 | 245.07 → 256.03 |
-| Running | OpenTTD x64 | 1.586 | 0.780 → 0.718 | 2.296 → 2.186 | 187.12 → 188.88 | 234.44 → 245.63 |
-| Running | Shader x64 | 0.316 | 0.260 → 0.208 | 0.217 → 0.165 | 65.54 → 65.49 | 71.14 → 78.97 |
+| Restarted | Shader x64 | 0.870 | 0.805 → 0.725 | 0.220 → 0.140 | 65.56 → 65.52 | 70.80 → 78.65 |
+| Restarted | OpenTTD x86 | 2.416 | 2.417 → 2.411 | 2.740 → 2.680 | 200.24 → 200.83 | 246.04 → 257.05 |
+| Restarted | OpenTTD x64 | 2.080 | 2.069 → 1.958 | 2.415 → 2.200 | 189.16 → 186.17 | 236.59 → 242.95 |
+| Running | Shader x64 | 0.270 | 0.240 → 0.160 | 0.220 → 0.145 | 65.56 → 65.53 | 70.88 → 78.74 |
+| Running | OpenTTD x86 | 2.223 | 1.115 → 1.091 | 2.645 → 2.620 | 197.51 → 199.75 | 243.08 → 255.79 |
+| Running | OpenTTD x64 | 1.519 | 0.790 → 0.679 | 2.115 → 2.025 | 188.25 → 186.92 | 235.48 → 243.57 |
 
-[All 30 observations](darwin-dynacache.csv) include the first recording,
-the cache counters and the two CPU contributions. Blank cells indicate an
-inapplicable measurement. Game start ends at the scene-ready marker.
-Compile time includes checking the output and publishing any new generation.
-CPU covers the entire job, including the runner and measurement code, and
-excludes the Wine server. The two memory columns cover the timed Wine
-client only. The reader maps the file read-only and keeps a compact index
-in private memory. A higher resident set can include these file-backed
-pages. The peak footprint is a separate macOS measurement.
+Game start ends at the scene-ready marker. Compile time runs to process
+exit. CPU time is user plus system for the entire Wine client including
+native cache I/O. It excludes the separate Wine server and the observer.
+The memory columns come from `/usr/bin/time -lp`. The higher resident set
+includes file-backed pages. The macOS peak footprint changed much less.
 
-* OpenTTD 15.3 used the same saved game (seed 424242), dates 1950-01-26
-  through 1950-02-01, the Win32 video driver and 800 × 600 output. This
-  test used neither Steam nor DXMT. Video output stayed close to 60 fps.
-  The reported 512-sample video output time measures work in that stage.
-  It cannot establish the distribution of frame intervals.
-* With a running server, x64 restored 10,151 and 10,171 blocks. The two
-  scene starts were about 62 ms faster on average. x86 restored 19,051
-  blocks on each run and rejected 12,827 changed blocks each time. The
-  individual x86 restore starts took **6.145 s and 1.160 s**. A similar
-  five-second delay also occurred without caching during development.
-  There is no reliable x86 speedup here.
-* The x64 glslangValidator workload compiled the same HLSL blur shader
-  to a byte-identical SPIR-V file. Both running-server restores reused
-  4,952 blocks. The median fell from 260 to 208 ms. This result measures
-  that one compiler invocation.
-* In a separate x86 test with 16 KiB host pages, OpenTTD recorded 15,291
-  blocks and restored 9,770 in another process. Both providers also passed
-  40 code rewrites and 200,000 thread handoffs with 4 KiB pages.
+* **OpenTTD 15.3** used the same saved game (seed 424242), dates 1950-01-26
+  through 1950-02-01, the Win32 video driver and 800 × 600 output. With the
+  Wine server running, the x64 scene started about 111 ms sooner. The x86
+  difference was about 25 ms and shrank after restarting the server. Video
+  output stayed close to 60 fps. The 512-sample video stage durations in
+  the CSV measure work in that stage only. These runs give no evidence
+  of higher frame rates, better frame pacing or DXMT performance.
+* **glslangValidator x64** produced byte-identical SPIR-V for the same HLSL
+  blur shader. The two running-server restores reused 4,952 blocks each.
+  Compile time fell from 240 to 160 ms. This measures a CPU compiler,
+  independently of graphics driver shader caches.
+* Each provider also passed 40 code rewrites and 200,000 thread handoffs
+  with 4 KiB pages. Cross-architecture parent/child tests exercised a fresh
+  profile lookup for the child. Steam and CEF were outside this test set.
+* With 16 KiB host pages, OpenTTD x86 recorded 15,290 blocks and another
+  process restored 9,768. An interrupted replacement on each architecture
+  left the prior generation usable. With an older geometry-only companion,
+  both providers continued under the regular JIT and passed the flags probe.
 
-An earlier x86 prototype exceeded 50 seconds before the scene appeared.
-The original cause is unresolved. A forced timeout of a sleeping x86 test
-program verified cleanup, retention of the old file under a separate name,
-a fresh recording and a successful restore. This tests recovery only. Keep
-the feature opt-in and measure each workload before choosing a profile.
+The [earlier measurements with the Python test launcher](darwin-dynacache.csv)
+included host runner costs. An earlier x86 prototype exceeded 50 seconds
+before reaching the scene. The cause remains unresolved. Keep the default
+off and check the target application's output and timings before adopting
+a profile.

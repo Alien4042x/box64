@@ -36,7 +36,8 @@ Use a native ARM64 Wine build with ARM64EC and WoW64 support. Wine selects
 Box64EC through `HKLM\Software\Microsoft\Wow64\amd64` and WowBox64 through
 `HKLM\Software\Microsoft\Wow64\x86`. Their default registry values are the
 corresponding DLL names. Wine must expose its Unix library dispatch interface
-so WowBox64 can query the host page size through `libwowbox64.so`.
+so WowBox64 can query the host page size. Both providers use the matching
+`libwowbox64.so` for the optional disk cache.
 
 ### Game profiles
 

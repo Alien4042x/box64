@@ -1777,13 +1777,6 @@ if(WOW64 AND ARM_DYNAREC)
         BUILD_ALWAYS ON
     )
     add_dependencies(wowbox64 generate_git_head_target)
-
-    if(APPLE AND WOWBOX64_DARWIN_WINE)
-        add_library(wowbox64_host SHARED wine/wow64/darwin_host_geometry.c)
-        set_target_properties(wowbox64_host PROPERTIES OUTPUT_NAME wowbox64 SUFFIX ".so"
-            C_VISIBILITY_PRESET hidden)
-        add_dependencies(wowbox64 wowbox64_host)
-    endif()
 endif()
 
 if(ARM64EC)
@@ -1802,6 +1795,20 @@ if(ARM64EC)
         BUILD_ALWAYS ON
     )
     add_dependencies(box64ec generate_git_head_target)
+endif()
+
+# Both providers use Wine's native Darwin companion for cache storage.
+if(APPLE AND ((WOWBOX64_DARWIN_WINE AND TARGET wowbox64) OR (BOX64EC_DARWIN_WINE AND TARGET box64ec)))
+    add_library(wowbox64_host SHARED wine/wow64/darwin_host_geometry.c wine/common/darwin_cache_host.c)
+    target_include_directories(wowbox64_host PRIVATE src/include)
+    set_target_properties(wowbox64_host PROPERTIES OUTPUT_NAME wowbox64 SUFFIX ".so"
+        C_VISIBILITY_PRESET hidden)
+    if(WOWBOX64_DARWIN_WINE AND TARGET wowbox64)
+        add_dependencies(wowbox64 wowbox64_host)
+    endif()
+    if(BOX64EC_DARWIN_WINE AND TARGET box64ec)
+        add_dependencies(box64ec wowbox64_host)
+    endif()
 endif()
 
 if(NOT NOBOX64)
