@@ -38,7 +38,12 @@ void reset_fpu(x64emu_t* emu)
 
 void fpu_fbst(x64emu_t* emu, uint8_t* d) {
     uint64_t tmp = 0;
+#ifdef WOWBOX64_DARWIN_WINE
+    /* This target does not link the CRT signbit helper. */
+    uint8_t sign = __builtin_signbit(ST0.d) ? 0x80 : 0x00;
+#else
     uint8_t sign = signbit(ST0.d) ? 0x80 : 0x00;
+#endif
     double v = fpu_round(emu, ST0.d);
     if (isfinite(v))
         tmp = llabs((int64_t)v);

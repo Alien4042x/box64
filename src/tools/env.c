@@ -902,7 +902,7 @@ void RecordEnvMappings(uintptr_t addr, size_t length, int fd)
 
 void WillRemoveMapping(uintptr_t addr, size_t length)
 {
-    #ifdef DYNAREC
+    #if defined(DYNAREC) && !defined(BOX64EC_DARWIN_WINE)
     if(!envmap) return;
     mapping_t* mapping = (mapping_t*)rb_get_64(envmap, addr);
     if(mapping) {
@@ -962,7 +962,7 @@ void RemoveMapping(uintptr_t addr, size_t length)
 
 void SerializeAllMapping()
 {
-#ifdef DYNAREC
+#if defined(DYNAREC) && !defined(BOX64EC_DARWIN_WINE)
     // Nothing was ever mapped (e.g. libbox64_fini() right after init).
     if (!mapping_entries)
         return;
