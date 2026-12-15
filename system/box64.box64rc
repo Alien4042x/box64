@@ -146,6 +146,11 @@ BOX64_DYNAREC_DIRTY=1
 [cs2]
 # Why did you modify these libraries, Valve?
 BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
+
+[cs2]
+BOX64_ARCH=arm64
+# Why did you modify these libraries, Valve?
+BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
 BOX64_DYNAREC_STRONGMEM=1
 
 [dota2]
@@ -171,9 +176,6 @@ BOX64_ENV1=BOX64_LD_PRELOAD=libXi.so.6
 
 [dontstarve_steam_x64]
 BOX64_EMULATED_LIBS=libSDL2-2.0.so.0
-
-[dota2]
-BOX64_DYNAREC_STRONGMEM=1
 
 [DXHRDC.exe]
 BOX64_DYNAREC_BIGBLOCK=3
@@ -296,6 +298,9 @@ BOX64_NOGTK=1
 # good game
 BOX64_DYNAREC_STRONGMEM=1 #needed or else it just crashes
 BOX64_PREFER_EMULATED=1
+
+[PlantsVsZombies.exe]
+BOX64_DYNAREC_STRONGMEM=1
 
 [portal2_linux]
 BOX64_DYNAREC_BIGBLOCK=3

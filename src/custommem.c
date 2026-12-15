@@ -2752,8 +2752,16 @@ void updateProtection(uintptr_t addr, size_t size, uint32_t prot)
         if(bend>end) bend = end;
         uint32_t dyn=(oprot&PROT_DYN);
         if (dyn & PROT_NOPROT) {
-            cur = bend;
-            continue;
+            #ifdef DYNAREC
+            if(check) {
+                cleanDBFromAddressRange(cur, bend-cur, 0);
+                dyn = 0;
+            } else
+            #endif
+            {
+                cur = bend;
+                continue;
+            }
         }
         uint32_t never = dyn & (PROT_NEVERCLEAN | PROT_NEVERCLEAN_MIXED);
         #ifdef DYNAREC
@@ -3059,6 +3067,8 @@ int getMmapped(uintptr_t addr)
 
 int isGuestHeap(uintptr_t addr)
 {
+    if(!mapallmem)
+        return 0;
     uint32_t f = rb_get(mapallmem, addr);
     return (f & MEM_GUEST_BIT) || (f == MEM_MMAP);
 }
