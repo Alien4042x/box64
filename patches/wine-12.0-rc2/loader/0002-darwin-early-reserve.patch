@@ -1,0 +1,256 @@
+--- a/configure
++++ b/configure
+@@ -888,6 +888,7 @@
+ PROVISIONING_PROFILE
+ CODESIGN_IDENTITY
+ system_dllpath
++WINELOADER_DEFS
+ ECHO_T
+ ECHO_N
+ ECHO_C
+@@ -930,6 +931,7 @@
+ ac_subst_files=''
+ ac_user_opts='
+ enable_option_checking
++enable_arm_early_reserve
+ enable_archs
+ enable_win16
+ enable_win64
+@@ -2654,6 +2656,9 @@
+   --disable-option-checking  ignore unrecognized --enable/--with options
+   --disable-FEATURE       do not include FEATURE (same as --enable-FEATURE=no)
+   --enable-FEATURE[=ARG]  include FEATURE [ARG=yes]
++  --enable-arm-early-reserve
++                          reserve address space during native ARM64 loader
++                          startup (4 KiB mode only)
+   --enable-archs={i386,x86_64,arm,aarch64,arm64ec,none}
+                           enable multiple architectures for PE compilation
+   --disable-win16         do not include Win16 support
+@@ -4293,6 +4298,22 @@
+ 
+ 
+ 
++# WineForge-Internal: darwin-arm64/early-preload-ownership-v1.
++# Check whether --enable-arm-early-reserve was given.
++if test ${enable_arm_early_reserve+y}
++then :
++  enableval=$enable_arm_early_reserve; case "$enableval" in
++       yes|no) ;;
++       *) as_fn_error $? "--enable-arm-early-reserve accepts only yes or no" "$LINENO" 5 ;;
++     esac
++else case e in #(
++  e) enable_arm_early_reserve=no ;;
++esac
++fi
++
++WINELOADER_DEFS=""
++
++
+ # Check whether --enable-archs was given.
+ if test ${enable_archs+y}
+ then :
+@@ -6551,6 +6572,14 @@
+  ;;
+ esac
+ 
++if test "x$enable_arm_early_reserve" = xyes
++then
++    case $HOST_ARCH-$host_os in
++      aarch64-darwin*) ;;
++      *) as_fn_error $? "--enable-arm-early-reserve requires a native Darwin ARM64 host" "$LINENO" 5 ;;
++    esac
++fi
++
+ case $host_os in
+   mingw32*|cygwin*)
+         enable_loader=${enable_loader:-no}
+@@ -12425,7 +12454,13 @@
+       aarch64)
+         wine_use_preloader=no
+         WINELOADER_PROGRAMS="wine.app"
+-        as_fn_append WINELOADER_LDFLAGS " -Wl,-segalign,0x4000,-pagezero_size,0x200000000"
++        if test "x$enable_arm_early_reserve" = xyes
++        then
++            WINELOADER_DEFS="-DWINE_ARM64_EARLY_RESERVE"
++            as_fn_append WINELOADER_LDFLAGS " -Wl,-segalign,0x4000,-pagezero_size,0x100000000,-segaddr,WINE_TOP_DOWN,0x7ff000000000,-segaddr,WFA_NATIVE,0x100100000"
++        else
++            as_fn_append WINELOADER_LDFLAGS " -Wl,-segalign,0x4000,-pagezero_size,0x200000000"
++        fi
+         as_fn_append WINELOADER_LDFLAGS " -Wl,-no_fixup_chains"
+         { printf '%s\n' "$as_me:${as_lineno-$LINENO}: checking whether the compiler supports -Wl,-x86_64_layout_emulation" >&5
+ printf %s "checking whether the compiler supports -Wl,-x86_64_layout_emulation... " >&6; }
+@@ -24094,6 +24132,7 @@
+ ECHO_C = $ECHO_C
+ ECHO_N = $ECHO_N
+ ECHO_T = $ECHO_T
++WINELOADER_DEFS = $WINELOADER_DEFS
+ system_dllpath = $system_dllpath
+ CODESIGN_IDENTITY = $CODESIGN_IDENTITY
+ PROVISIONING_PROFILE = $PROVISIONING_PROFILE
+--- a/configure.ac
++++ b/configure.ac
+@@ -16,6 +16,15 @@
+ 
+ dnl **** Command-line arguments ****
+ 
++# WineForge-Internal: darwin-arm64/early-preload-ownership-v1.
++AC_ARG_ENABLE(arm-early-reserve,
++    AS_HELP_STRING([--enable-arm-early-reserve],[reserve address space during native ARM64 loader startup (4 KiB mode only)]),
++    [case "$enableval" in
++       yes|no) ;;
++       *) AC_MSG_ERROR([--enable-arm-early-reserve accepts only yes or no]) ;;
++     esac], [enable_arm_early_reserve=no])
++AC_SUBST(WINELOADER_DEFS, "")
++
+ AC_ARG_ENABLE(archs, AS_HELP_STRING([--enable-archs={i386,x86_64,arm,aarch64,arm64ec,none}],[enable multiple architectures for PE compilation]))
+ AC_ARG_ENABLE(win16, AS_HELP_STRING([--disable-win16],[do not include Win16 support]))
+ AC_ARG_ENABLE(win64, AS_HELP_STRING([--enable-win64],[build a Win64 emulator on AMD64 (won't run Win32 binaries)]))
+@@ -179,6 +188,14 @@
+   cygwin*|mingw32*) AC_SUBST(toolsext,".exe") ;;
+   *) AC_SUBST(toolsext,"") ;;
+ esac
++
++if test "x$enable_arm_early_reserve" = xyes
++then
++    case $HOST_ARCH-$host_os in
++      aarch64-darwin*) ;;
++      *) AC_MSG_ERROR([--enable-arm-early-reserve requires a native Darwin ARM64 host]) ;;
++    esac
++fi
+ 
+ case $host_os in
+   mingw32*|cygwin*)
+@@ -996,7 +1013,13 @@
+       aarch64)
+         wine_use_preloader=no
+         WINELOADER_PROGRAMS="wine.app"
+-        AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-segalign,0x4000,-pagezero_size,0x200000000"])
++        if test "x$enable_arm_early_reserve" = xyes
++        then
++            WINELOADER_DEFS="-DWINE_ARM64_EARLY_RESERVE"
++            AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-segalign,0x4000,-pagezero_size,0x100000000,-segaddr,WINE_TOP_DOWN,0x7ff000000000,-segaddr,WFA_NATIVE,0x100100000"])
++        else
++            AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-segalign,0x4000,-pagezero_size,0x200000000"])
++        fi
+         AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-no_fixup_chains"])
+         WINE_TRY_CFLAGS([-Wl,-x86_64_layout_emulation],[AS_VAR_APPEND([WINELOADER_LDFLAGS],[" -Wl,-x86_64_layout_emulation"])])
+         AS_VAR_IF([PROVISIONING_PROFILE],[],[WINE_WARNING([No provisioning profile supplied; Wine will crash on launch on an unmodified macOS system.])])
+--- a/loader/Makefile.in
++++ b/loader/Makefile.in
+@@ -12,6 +12,9 @@
+ 
+ preloader_EXTRADEFS = -fno-builtin
+ 
++# WineForge-Internal: darwin-arm64/early-preload-ownership-v1.
++main_EXTRADEFS = $(WINELOADER_DEFS)
++
+ wine_OBJS = main.o
+ wine_DEPS = $(WINELOADER_DEPENDS)
+ wine_LDFLAGS = $(WINELOADER_LDFLAGS) $(LDEXECFLAGS) $(PTHREAD_LIBS)
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -43,6 +43,9 @@
+ # ifdef __aarch64__
+ #  include <mach/mach.h>
+ #  include <mach/mach_vm.h>
++#  ifdef WINE_ARM64_EARLY_RESERVE
++#   include <mach-o/loader.h>
++#  endif
+ # endif
+ #endif
+ 
+@@ -106,14 +109,86 @@
+     {
+         perror("wine: failed to map the loader reservation");
+         exit(1);
++    }
++}
++
++#ifdef WINE_ARM64_EARLY_RESERVE
++/* WineForge-Internal: darwin-arm64/early-preload-ownership-v1. */
++__asm__(".zerofill WFA_NATIVE,reserve");
++static char early_native[0x40000000] __attribute__((used,section("WFA_NATIVE,reserve")));
++__asm__(".zerofill WINE_TOP_DOWN,reserve");
++static char early_high[0x2000000] __attribute__((used,section("WINE_TOP_DOWN,reserve")));
++static struct wine_preload_info early_areas[4];
++
++static int early_area(const char *name, unsigned int index, int pagezero)
++{
++    const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(0);
++    const struct load_command *cmd;
++    size_t left, start, end;
++    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
++    unsigned int i;
++
++    if (!header || header->magic != MH_MAGIC_64 || header->filetype != MH_EXECUTE || slide < 0) return 0;
++    cmd = (const struct load_command *)(header + 1);
++    left = header->sizeofcmds;
++    for (i = 0; i < header->ncmds; ++i)
++    {
++        if (left < sizeof(*cmd) || cmd->cmdsize < sizeof(*cmd) || cmd->cmdsize > left) return 0;
++        if (cmd->cmd == LC_SEGMENT_64 && cmd->cmdsize >= sizeof(struct segment_command_64))
++        {
++            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
++            if (!strncmp(seg->segname, name, sizeof(seg->segname)))
++            {
++                if (seg->filesize || !seg->vmsize || seg->vmaddr > SIZE_MAX - (size_t)slide) return 0;
++                start = pagezero ? 0 : seg->vmaddr + slide;
++                if (seg->vmsize > SIZE_MAX - start || start > SIZE_MAX - 0xffff) return 0;
++                end = (start + seg->vmsize) & ~(size_t)0xffff;
++                start = pagezero ? 0x10000 : (start + 0xffff) & ~(size_t)0xffff;
++                if (start >= end || (pagezero && (seg->vmaddr || end < 0x100000000ULL ||
++                                                end > (size_t)header))) return 0;
++                early_areas[index].addr = (void *)start;
++                early_areas[index].size = end - start;
++                return 1;
++            }
++        }
++        left -= cmd->cmdsize;
++        cmd = (const struct load_command *)((const char *)cmd + cmd->cmdsize);
+     }
++    return 0;
+ }
+ 
++static void init_early_reserved_areas(void)
++{
++    unsigned int i;
++    int low, native, high;
++
++    if (sysconf(_SC_PAGESIZE) != 4096)
++    {
++        fprintf(stderr, "wine: early ARM64 reservations require native 4 KiB pages (WINEFORGE_NATIVE_4K=1)\n");
++        exit(1);
++    }
++    low = early_area("__PAGEZERO", 0, 1);
++    native = early_area("WFA_NATIVE", 1, 0);
++    high = early_area("WINE_TOP_DOWN", 2, 0);
++    if (!low || !native || !high ||
++        !arm64_reserved_area_owned(&early_areas[0], 1) ||
++        !arm64_reserved_area_owned(&early_areas[1], 0) || !arm64_reserved_area_owned(&early_areas[2], 0))
++    {
++        fprintf(stderr, "wine: early reservation layout not verified low=%d native=%d high=%d\n", low, native, high);
++        exit(1);
++    }
++    for (i = 0; i < 3; ++i) arm64_map_reserved_area(&early_areas[i]);
++    wine_main_preload_info = early_areas;
++}
+ #endif
++#endif
+ 
+ static void init_reserved_areas(void)
+ {
+ #ifdef __aarch64__
++#ifdef WINE_ARM64_EARLY_RESERVE
++    init_early_reserved_areas();
++#else
+     Dl_info dli;
+     unsigned long size = 0;
+     long page_size = sysconf(_SC_PAGESIZE);
+@@ -134,6 +209,7 @@
+         exit(1);
+     }
+     arm64_map_reserved_area(&preload_info[0]);
++#endif
+ #else
+     int i;
+ 

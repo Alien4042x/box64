@@ -4,8 +4,8 @@
   ***********************************************************************/
  
  
-+#ifdef __arm64ec__
-+/* WineForge-Internal: arm64ec/packed-critical-section. */
++#if defined(__arm64ec__) || defined(__i386__)
++/* WineForge-Internal: arm64ec/packed-critical-section. i386 runs under WowBox64 here. */
 +enum packed_critical_operation
 +{
 +    PACKED_CRITICAL_COMPARE_EXCHANGE,
@@ -28,7 +28,7 @@
 +    return (offset & 3) && offset <= 0x1000 - sizeof(*address);
 +}
 +
-+static void release_packed_critical_lock( BOOL normal, RTL_SRWLOCK *lock )
++static void CALLBACK release_packed_critical_lock( BOOL normal, void *lock )
 +{
 +    (void)normal;
 +    RtlReleaseSRWLockExclusive( lock );
@@ -62,7 +62,7 @@
 +
 +static inline LONG critical_field_compare_exchange( LONG *address, LONG value, LONG expected )
 +{
-+#ifdef __arm64ec__
++#if defined(__arm64ec__) || defined(__i386__)
 +    if (needs_packed_critical_access( address ))
 +        return update_packed_critical_field( address, value, expected, PACKED_CRITICAL_COMPARE_EXCHANGE );
 +#endif
@@ -71,7 +71,7 @@
 +
 +static inline LONG critical_field_add( LONG *address, LONG value )
 +{
-+#ifdef __arm64ec__
++#if defined(__arm64ec__) || defined(__i386__)
 +    if (needs_packed_critical_access( address ))
 +    {
 +        LONG previous = update_packed_critical_field( address, value, 0, PACKED_CRITICAL_ADD );
@@ -83,7 +83,7 @@
 +
 +static inline void critical_field_wake( LONG *address )
 +{
-+#ifdef __arm64ec__
++#if defined(__arm64ec__) || defined(__i386__)
 +    if (needs_packed_critical_access( address ))
 +        update_packed_critical_field( address, 1, 0, PACKED_CRITICAL_EXCHANGE );
 +    else

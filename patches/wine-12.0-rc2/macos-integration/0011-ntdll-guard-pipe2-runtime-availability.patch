@@ -1,0 +1,58 @@
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1285,8 +1285,13 @@
+ 
+     if (have_pipe2)
+     {
+-        if (!(ret = pipe2( fd, O_CLOEXEC ))) return ret;
+-        if (errno == ENOSYS || errno == EINVAL) have_pipe2 = FALSE;  /* don't try again */
++#ifdef __APPLE__
++        if (__builtin_available( macOS 27.0, * ))
++#endif
++        {
++            if (!(ret = pipe2( fd, O_CLOEXEC ))) return ret;
++            if (errno == ENOSYS || errno == EINVAL) have_pipe2 = FALSE;  /* don't try again */
++        }
+     }
+ #endif
+     if (!(ret = pipe( fd )))
+diff --git a/dlls/ntdll/unix/process.c b/dlls/ntdll/unix/process.c
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -472,6 +472,9 @@
+     pid_t pid, wret;
+     int fd[2], status, err;
+ 
++#ifdef __APPLE__
++    if (server_pipe( fd ) == -1) return STATUS_TOO_MANY_OPENED_FILES;
++#else
+ #ifdef HAVE_PIPE2
+     if (pipe2( fd, O_CLOEXEC ) == -1)
+ #endif
+@@ -480,6 +483,7 @@
+         fcntl( fd[0], F_SETFD, FD_CLOEXEC );
+         fcntl( fd[1], F_SETFD, FD_CLOEXEC );
+     }
++#endif
+ 
+     if (!(pid = fork()))
+     {
+@@ -568,6 +572,9 @@
+     char **argv;
+     NTSTATUS status = STATUS_SUCCESS;
+ 
++#ifdef __APPLE__
++    if (server_pipe( fd ) == -1) return STATUS_TOO_MANY_OPENED_FILES;
++#else
+ #ifdef HAVE_PIPE2
+     if (pipe2( fd, O_CLOEXEC ) == -1)
+ #endif
+@@ -576,6 +583,7 @@
+         fcntl( fd[0], F_SETFD, FD_CLOEXEC );
+         fcntl( fd[1], F_SETFD, FD_CLOEXEC );
+     }
++#endif
+ 
+     if (wine_server_handle_to_fd( params->hStdInput, FILE_READ_DATA, &stdin_fd, NULL ) &&
+         isatty(0) && is_unix_console_handle( params->hStdInput ))

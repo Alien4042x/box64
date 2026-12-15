@@ -1,19 +1,30 @@
-# Wine patches for Box64 on macOS
+# Wine 12.0-rc2 patches for Box64 on macOS
 
-[Wine 11.23](wine-11.23/series) adds the native ARM64 Wine support used by
-Box64EC and WowBox64 on Apple Silicon. Box64EC runs x86-64 Windows code
-through ARM64EC. WowBox64 runs 32-bit Windows code through WoW64.
+The [13 patches](wine-12.0-rc2/series) set up native ARM64 Wine with
+Box64EC for x86-64 and WowBox64 for 32-bit x86. They cover Darwin loader
+and memory handling, ARM64EC and WoW64 compatibility, and the default
+provider registry entries. The series also includes Wine build fixes for
+macOS. Graphics and launcher policies are outside its scope.
 
-## Apply and build Wine 11.23
+The [packed critical section patch](wine-12.0-rc2/arm64ec/0003-arm64ec-packed-critical-section.patch)
+avoids unaligned atomic operations on `RTL_CRITICAL_SECTION` inside packed
+objects. It covers ARM64EC and the i386 ntdll used by WowBox64.
 
-Use a clean Wine 11.23 source tree and set `WINE_SRC` to its absolute path.
-Run this from the root of the Box64 repository. The build uses the macOS 27 SDK,
-Apple Clang and LLVM-MinGW. Put LLVM-MinGW's `bin` directory on `PATH`.
+Keep the Windows and Unix ntdll modules and wineserver from the same
+build together. This series uses Wine server protocol 993.
+
+## Apply and build
+
+Set `WINE_SRC` to a clean Wine 12.0-rc2 source directory.
+Run the following commands from the root of the Box64 repository.
+Install Apple Clang, the macOS 27 SDK, LLVM-MinGW, Bison 3 and Flex.
+Put LLVM-MinGW and the newer Bison and Flex ahead of the system tools on `PATH`.
 
 ```sh
-patch_dir="$PWD/patches/wine-11.23"
+patch_dir="$PWD/patches/wine-12.0-rc2"
 (
   set -e
+  test "$(cat "$WINE_SRC/VERSION")" = "Wine version 12.0-rc2"
   while IFS= read -r patch; do
     case "$patch" in ''|'#'*) continue ;; esac
     git -C "$WINE_SRC" apply "$patch_dir/$patch"
@@ -29,6 +40,7 @@ signing identity and its matching provisioning profile for Wine's ARM64 loader.
 ```sh
 export MACOSX_DEPLOYMENT_TARGET=27.0
 "$WINE_SRC/configure" --prefix="$WINE_INSTALL" \
+  --enable-arm-early-reserve \
   --enable-archs=aarch64,arm64ec,i386,x86_64 \
   --disable-tests --without-x --without-wayland \
   CC=/usr/bin/clang CXX=/usr/bin/clang++ \
@@ -45,11 +57,5 @@ policy on the target machine. Build the CPU providers with the
 into the Wine install. New Wine prefixes select
 `box64ec.dll` for x86-64 and `wowbox64.dll` for x86. Keep existing prefixes on
 their current providers unless you change their settings explicitly.
-
-The Wine series also includes an ARM64EC fallback for packed critical sections.
-It avoids native unaligned atomic instructions when a Windows application embeds
-`RTL_CRITICAL_SECTION` in a packed object. The focused x86-64 probe passed with
-4 KiB and 16 KiB host pages, including fault cleanup and re-entry. The change is
-limited to ARM64EC and does not alter the x86 WoW64 or Linux Box64 paths.
 
 The patches are distributed under the licenses of the affected Wine source files.

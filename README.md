@@ -11,6 +11,8 @@ This Darwin port provides two CPU providers for native ARM64 Wine on Apple
 Silicon. Box64EC (`box64ec.dll`) runs x86-64 Windows code through ARM64EC.
 WowBox64 (`wowbox64.dll`) runs 32-bit x86 Windows code through WoW64.
 
+See the [Wine 12.0-rc2 patch guide](patches/README.md) for setup.
+
 ## Build
 
 Install the Xcode command line tools, CMake, Ninja, Python 3 and LLVM-MinGW.
@@ -41,8 +43,16 @@ so WowBox64 can query the host page size. Both providers use the matching
 
 ### Game profiles
 
-Both providers read the shared configuration when a game starts. To create
-or edit it, run these commands in Terminal.
+Start with the defaults. In a new prefix, Box64EC runs x86-64 programs and
+WowBox64 runs 32-bit x86 programs. Both read existing profiles at startup.
+Native ARM64 programs run directly. Choose settings per executable, since
+a launcher and its game can use different CPU architectures.
+
+The Darwin build has no built-in Steam WebHelper override.
+`BOX64_DYNAREC_STRONGMEM` defaults to `0` and can still be set per program.
+[DynaCache](docs/DARWIN_DYNACACHE.md) is off by default.
+
+To create or edit the shared profile, run these commands in Terminal.
 
 ```sh
 mkdir -p "$HOME/Library/Application Support/Box64"
@@ -66,16 +76,6 @@ build options default to `OFF` and the upstream Linux build remains available.
 See the [upstream build guide](docs/COMPILE.md) for standalone Box64 and Box32.
 
 See the [optional disk cache for Windows programs](docs/DARWIN_DYNACACHE.md).
-
-## Validation
-
-See [macOS profile tests and measurements](docs/MACOS_TESTS.md).
-
-Focused tests on native ARM64 Wine 11.23 covered x86 and x86-64 JIT execution
-and self-modifying code. WoW64 checks also covered suspend and resume, XMM and
-YMM state, precise access faults and remapping on 4 KiB and 16 KiB hosts.
-Rockstar Games Launcher and Epic Games Launcher reached visible sign-in forms
-with Box64EC and DXMT. The Rockstar configuration also used WFDXCompat.
 
 ## Upstream and license
 
