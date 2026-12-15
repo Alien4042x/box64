@@ -25,7 +25,7 @@ class CacheTests(unittest.TestCase):
         self.root = Path(folder.name)
 
     def test_namespace(self):
-        modes = [{}, {'WINEFORGE_NATIVE_4K':'1'}, {'WINEFORGE_NATIVE_4K':'0'}]
+        modes = [{}, {'WINE_DARWIN_NATIVE_4K':'1'}, {'WINE_DARWIN_NATIVE_4K':'0'}]
         self.assertEqual(len({pe.page_namespace(m) for m in modes}), 3)
 
     def test_records(self):

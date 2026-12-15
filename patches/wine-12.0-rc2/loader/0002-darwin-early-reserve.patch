@@ -218,7 +218,7 @@
 +
 +    if (sysconf(_SC_PAGESIZE) != 4096)
 +    {
-+        fprintf(stderr, "wine: early ARM64 reservations require native 4 KiB pages (WINEFORGE_NATIVE_4K=1)\n");
++        fprintf(stderr, "wine: early ARM64 reservations require native 4 KiB pages (WINE_DARWIN_NATIVE_4K=1)\n");
 +        exit(1);
 +    }
 +    low = early_area("__PAGEZERO", 0, 1);

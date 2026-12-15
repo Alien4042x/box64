@@ -146,7 +146,7 @@ def publish(dest, key, payload):
 def page_namespace(env):
     # Box64EC uses a 4 KiB guest granule even if Wine runs on 16 KiB host pages.
     # A forced page mode must never reuse the default or the other forced mode.
-    mode = env.get('WINEFORGE_NATIVE_4K')
+    mode = env.get('WINE_DARWIN_NATIVE_4K')
     return {'0': b'PE2-16K', '1': b'PE2-4K'}.get(mode, b'PE2')
 
 

@@ -48,7 +48,7 @@ new file mode 100644
 +/* WineForge-Internal: darwin-arm64/native-4k-entry-v1. */
 +void init_darwin_page_mode( char *argv[], const char *(*get_executable_path)(void) )
 +{
-+    const char *trace = getenv( "WINEFORGE_NATIVE_PAGE_TRACE" );
++    const char *trace = getenv( "WINE_DARWIN_NATIVE_PAGE_TRACE" );
 +    int use_4k_pages = darwin_should_use_4k_pages();
 +    int trace_geometry = trace && !strcmp( trace, "1" );
 +    long page_size;
@@ -60,7 +60,7 @@ new file mode 100644
 +    snprintf( pid, sizeof(pid), "%ld", (long)getpid() );
 +    if (use_4k_pages && page_size != 4096)
 +    {
-+        const char *attempt = getenv( "WINEFORGE_4K_EXEC_PID" );
++        const char *attempt = getenv( "WINE_DARWIN_4K_EXEC_PID" );
 +
 +        if (page_size <= 0 || (attempt && !strcmp( attempt, pid )))
 +        {
@@ -78,7 +78,7 @@ new file mode 100644
 +                fprintf( stderr, "wine: native 4KiB executable path unavailable\n" );
 +                exit(1);
 +            }
-+            if (setenv( "WINEFORGE_4K_EXEC_PID", pid, 1 ))
++            if (setenv( "WINE_DARWIN_4K_EXEC_PID", pid, 1 ))
 +            {
 +                perror( "wine: native 4KiB exec marker" );
 +                exit(1);
@@ -97,7 +97,7 @@ new file mode 100644
 +        exit(1);
 +    }
 +    /* Clear the restart marker after entering 4 KiB mode. */
-+    if (use_4k_pages && unsetenv( "WINEFORGE_4K_EXEC_PID" ))
++    if (use_4k_pages && unsetenv( "WINE_DARWIN_4K_EXEC_PID" ))
 +    {
 +        perror( "wine: native 4KiB exec marker cleanup" );
 +        exit(1);
@@ -196,7 +196,7 @@ new file mode 100644
 +
 +static inline int darwin_should_use_4k_pages(void)
 +{
-+    const char *requested = getenv( "WINEFORGE_NATIVE_4K" );
++    const char *requested = getenv( "WINE_DARWIN_NATIVE_4K" );
 +
 +    if (requested && !strcmp( requested, "0" )) return 0;
 +    if (requested && !strcmp( requested, "1" )) return 1;
