@@ -4,7 +4,7 @@
  }
  
  
-+/* WineForge-Internal: wow64-local-context-suspend. */
++/* wow64-local-context-suspend. */
  /**********************************************************************
   *           wow64_NtSuspendThread
   */
@@ -53,7 +53,7 @@
  
  static WOW64INFO *wow64info;
  static WORD ss32_sel;
-+/* WineForge-Internal: wow64-i386-xstate-capability. */
++/* wow64-i386-xstate-capability. */
 +static BOOL i386_xstate_disabled;
  
  /* cpu backend dll functions */
@@ -62,7 +62,7 @@
  static BOOLEAN  (WINAPI *pBTCpuIsProcessorFeaturePresent)(UINT);
  static void     (WINAPI *pBTCpuProcessInit)(void);
  static NTSTATUS (WINAPI *pBTCpuSetContext)(HANDLE,HANDLE,void *,void *);
-+/* WineForge-Internal: wow64-local-context-suspend. */
++/* wow64-local-context-suspend. */
 +NTSTATUS (WINAPI *pBTCpuSuspendLocalThread)(HANDLE,ULONG *);
  static void     (WINAPI *pBTCpuThreadInit)(void);
  static void *   (WINAPI *p__wine_get_unix_opcode)(void);
@@ -126,7 +126,7 @@
  extern void     (WINAPI *pBTCpuNotifyReadFile)( HANDLE, void *, SIZE_T, BOOL, NTSTATUS );
  extern void     (WINAPI *pBTCpuNotifyUnmapViewOfSection)( void *, BOOL, NTSTATUS );
  extern void     (WINAPI *pBTCpuUpdateProcessorInformation)( SYSTEM_CPU_INFORMATION * );
-+/* WineForge-Internal: wow64-local-context-suspend. */
++/* wow64-local-context-suspend. */
 +extern NTSTATUS (WINAPI *pBTCpuSuspendLocalThread)(HANDLE,ULONG *);
  extern void     (WINAPI *pBTCpuProcessTerm)( HANDLE, BOOL, NTSTATUS );
  extern void     (WINAPI *pBTCpuThreadTerm)( HANDLE, LONG );
@@ -138,7 +138,7 @@
  static const ULONG context_ex_size = 0x20; /* XState functions use a 0x20-byte CONTEXT_EX even on 32-bit */
  
 +#ifdef __i386__
-+/* WineForge-Internal: wow64-i386-xstate-capability. */
++/* wow64-i386-xstate-capability. */
 +static XSTATE_CONFIGURATION *get_i386_xstate_config(void)
 +{
 +    static XSTATE_CONFIGURATION empty_config;

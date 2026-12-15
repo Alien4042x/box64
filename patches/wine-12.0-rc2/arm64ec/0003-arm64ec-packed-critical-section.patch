@@ -5,7 +5,7 @@
  
  
 +#if defined(__arm64ec__) || defined(__i386__)
-+/* WineForge-Internal: arm64ec/packed-critical-section. i386 runs under WowBox64 here. */
++/* arm64ec/packed-critical-section. i386 runs under WowBox64 here. */
 +enum packed_critical_operation
 +{
 +    PACKED_CRITICAL_COMPARE_EXCHANGE,

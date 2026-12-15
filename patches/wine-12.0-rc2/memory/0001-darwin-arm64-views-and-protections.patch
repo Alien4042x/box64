@@ -4,7 +4,7 @@
   * Try mmaping some expected free memory region, eventually stepping and
   * retrying inside it, and return where it actually succeeded, or NULL.
   */
-+/* WineForge-Internal: darwin-arm64/vm-search-next-region-v1. */
++/* darwin-arm64/vm-search-next-region-v1. */
  static void* try_map_free_area( void *base, void *end, ptrdiff_t step,
                                  void *start, size_t size, int unix_prot )
  {
@@ -51,7 +51,7 @@
   * Change the protection of a range of pages.
   */
 -static BOOL set_vprot( struct file_view *view, void *base, size_t size, BYTE vprot )
-+/* WineForge-Internal: darwin-arm64/deferred-image-host-protection-v1.
++/* darwin-arm64/deferred-image-host-protection-v1.
 + * Publish all logical image protections before applying host-page protections. */
 +static void set_vprot_metadata( struct file_view *view, void *base, size_t size, BYTE vprot )
  {
@@ -149,7 +149,7 @@
  }
  
  
-+/* WineForge-Internal: darwin-arm64/native-wx-fault-routing-v1.
++/* darwin-arm64/native-wx-fault-routing-v1.
 + * The host protection aggregates its 4KiB guest pages. Only switch its mode
 + * for an access the faulting guest page itself allows. */
 +static BOOL restore_write_exec_access( const void *addr, char *page, BYTE vprot, BOOL write )

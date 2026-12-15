@@ -30,7 +30,7 @@
  
  
  
-+# WineForge-Internal: darwin-arm64/early-preload-ownership-v1.
++# darwin-arm64/early-preload-ownership-v1.
 +# Check whether --enable-arm-early-reserve was given.
 +if test ${enable_arm_early_reserve+y}
 +then :
@@ -93,7 +93,7 @@
  
  dnl **** Command-line arguments ****
  
-+# WineForge-Internal: darwin-arm64/early-preload-ownership-v1.
++# darwin-arm64/early-preload-ownership-v1.
 +AC_ARG_ENABLE(arm-early-reserve,
 +    AS_HELP_STRING([--enable-arm-early-reserve],[reserve address space during native ARM64 loader startup (4 KiB mode only)]),
 +    [case "$enableval" in
@@ -141,7 +141,7 @@
  
  preloader_EXTRADEFS = -fno-builtin
  
-+# WineForge-Internal: darwin-arm64/early-preload-ownership-v1.
++# darwin-arm64/early-preload-ownership-v1.
 +main_EXTRADEFS = $(WINELOADER_DEFS)
 +
  wine_OBJS = main.o
@@ -167,7 +167,7 @@
 +}
 +
 +#ifdef WINE_ARM64_EARLY_RESERVE
-+/* WineForge-Internal: darwin-arm64/early-preload-ownership-v1. */
++/* darwin-arm64/early-preload-ownership-v1. */
 +__asm__(".zerofill WFA_NATIVE,reserve");
 +static char early_native[0x40000000] __attribute__((used,section("WFA_NATIVE,reserve")));
 +__asm__(".zerofill WINE_TOP_DOWN,reserve");

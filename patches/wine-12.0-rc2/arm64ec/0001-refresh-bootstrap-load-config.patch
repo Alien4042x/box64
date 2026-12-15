@@ -4,7 +4,7 @@
  
  #ifdef __arm64ec__
  
-+/* WineForge-Internal: arm64ec/refresh-bootstrap-dependency-helpers-v1. */
++/* arm64ec/refresh-bootstrap-dependency-helpers-v1. */
 +static void update_arm64ec_dependency_load_configs( LIST_ENTRY *first )
 +{
 +    LIST_ENTRY *entry, *mark = &ldr.InLoadOrderModuleList;

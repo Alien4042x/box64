@@ -430,7 +430,7 @@ new file mode 100644
 +
 +#if defined(__APPLE__) && defined(__WINE_DARWIN_CUSTOM_X18)
 +# define __WINE_ARM64_TEB_REGISTER_ASM "x24"
-+/* WineForge-Internal: darwin-arm64/public-x18-native-dispatch-v1.
++/* darwin-arm64/public-x18-native-dispatch-v1.
 + * Windows PE uses public x18. The CPU provider may carry private state in x24.
 + * Before calling macOS, leave custom-x18 mode and recover the native TEB
 + * from pthread TLS. Native dispatch uses fixed x24. Preserve the caller

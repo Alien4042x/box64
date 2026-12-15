@@ -6,7 +6,7 @@
  
 +
 +#if defined(__APPLE__) && defined(__aarch64__)
-+/* WineForge-Internal: darwin-arm64/exec-copied-environment-on-efault-v1.
++/* darwin-arm64/exec-copied-environment-on-efault-v1.
 + * After Wine's native environment setup, Darwin may reject an execv() with
 + * EFAULT even though the loader path and arguments are readable. Keep the
 + * normal exec path. On that specific failure retry with independent storage

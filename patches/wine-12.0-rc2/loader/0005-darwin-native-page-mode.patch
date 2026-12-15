@@ -22,9 +22,9 @@ new file mode 100644
 +++ b/loader/darwin_pages.c
 @@ -0,0 +1,86 @@
 +/*
-+ * WineForge Darwin native page mode
++ * Darwin native page mode
 + *
-+ * Copyright (C) 2026 Radim Vesely for WineForge
++ * Copyright (C) 2026 Radim Vesely
 + *
 + * This library is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU Lesser General Public
@@ -45,7 +45,7 @@ new file mode 100644
 +#include "main.h"
 +#include "wine/darwin_page_mode.h"
 +
-+/* WineForge-Internal: darwin-arm64/native-4k-entry-v1. */
++/* darwin-arm64/native-4k-entry-v1. */
 +void init_darwin_page_mode( char *argv[], const char *(*get_executable_path)(void) )
 +{
 +    const char *trace = getenv( "WINE_DARWIN_NATIVE_PAGE_TRACE" );
