@@ -33,6 +33,7 @@
 #include "cpumask.h"
 
 box64env_t box64env = { 0 };
+rbtree_t* nodynarec_tree = NULL;
 
 KHASH_MAP_INIT_STR(box64env_entry, box64env_t)
 static kh_box64env_entry_t* box64env_entries = NULL;
@@ -208,8 +209,12 @@ static void applyCustomRules()
         }
     }
 
-    if (box64env.is_nodynarec_overridden)
-        parseRange(box64env.nodynarec, &box64env.nodynarec_start, &box64env.nodynarec_end);
+    if (box64env.is_nodynarec_overridden) {
+        ranges_reset(&nodynarec_tree);
+        if (!nodynarec_tree)
+            nodynarec_tree = rbtree_init("nodynarec");
+        ranges_parse(nodynarec_tree, box64env.nodynarec, ':');
+    }
 
     if (box64env.is_dynarec_dump_range_overridden)
         parseRange(box64env.dynarec_dump_range, &box64env.dynarec_dump_range_start, &box64env.dynarec_dump_range_end);
@@ -245,6 +250,7 @@ static void applyCustomRules()
             SET_BOX64ENV_IF_EMPTY(dynarec_safeflags, 2);
             SET_BOX64ENV_IF_EMPTY(dynarec_strongmem, 2);
             SET_BOX64ENV_IF_EMPTY(dynarec_callret, 3);
+            SET_BOX64ENV_IF_EMPTY(x87fip, 1);
         } else if (!strcasecmp(box64env.profile, "safe")) {
             SET_BOX64ENV_IF_EMPTY(dynarec_bigblock, 0);
             SET_BOX64ENV_IF_EMPTY(dynarec_safeflags, 2);
@@ -325,22 +331,14 @@ static void trimStringInplace(char* s)
 {
     if (!s) return;
     size_t len = strlen(s);
-#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
-    // Wine's box_fgets preserves the CR in Windows line endings.
-    if (len >= 2 && s[len - 2] == '\r' && s[len - 1] == '\n') {
-        len -= 2;
-        s[len] = '\0';
-    }
-#endif
-    // trim right space/tab
-    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\n'))
+    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n'))
         s[--len] = '\0';
     // trim left space/tab
     while (s[0] == ' ' || s[0] == '\t')
         memmove(s, s + 1, strlen(s));
 }
 
-static void freeEnv(box64env_t* env)
+void FreeEnvSection(box64env_t* env)
 {
 #define INTEGER(NAME, name, default, min, max, wine, dynacache)
 #define INTEGER64(NAME, name, default, wine, dynacache)
@@ -376,7 +374,7 @@ static void pushNewEntry(const char* name, box64env_t* env, int wildcard)
 
     // Arch specific but not match, ignore
     if (env->is_arch_overridden && strcasecmp(env->arch, ENV_ARCH)) {
-        freeEnv(env);
+        FreeEnvSection(env);
         return;
     }
     khint_t k;
@@ -393,7 +391,7 @@ static void pushNewEntry(const char* name, box64env_t* env, int wildcard)
 
     // Entry exists, replace it if the new one is arch specific or has higher priority
     if (env->is_arch_overridden && !strcasecmp(env->arch, ENV_ARCH) || env->priority > kh_value(khp, k).priority) {
-        freeEnv(&kh_value(khp, k));
+        FreeEnvSection(&kh_value(khp, k));
         box64env_t* p = &kh_value(khp, k);
         memcpy(p, env, sizeof(box64env_t));
         return;
@@ -402,30 +400,15 @@ static void pushNewEntry(const char* name, box64env_t* env, int wildcard)
     // Entry exists, the new one is generic, replace it only if existing one is also generic
     box64env_t* p = &kh_value(khp, k);
     if (!p->is_arch_overridden) {
-        freeEnv(p);
+        FreeEnvSection(p);
         box64env_t* p = &kh_value(khp, k);
         memcpy(p, env, sizeof(box64env_t));
     } else {
-        freeEnv(env);
+        FreeEnvSection(env);
     }
 }
 
 static void internalApplyEnvFileEntry(const char* entryname, const box64env_t* env);
-
-static void finishEnvFileEntry(const char* name, box64env_t* env, int wildcard, int shared)
-{
-#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
-    if (shared && env->is_arch_overridden && *env->arch && strcasecmp(env->arch, ENV_ARCH)) {
-        freeEnv(env);
-        return;
-    }
-#endif
-    if (shared) {
-        internalApplyEnvFileEntry("*", env);
-    } else {
-        pushNewEntry(name, env, wildcard);
-    }
-}
 
 #ifdef ANDROID
 static int shm_open(const char *name, int oflag, mode_t mode) {
@@ -436,6 +419,22 @@ static int shm_unlink(const char *name) {
 }
 #endif
 
+static void registerEnvSection(const char* name, env_section_kind_t kind, box64env_t* env, void* data)
+{
+    (void)data;
+#if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+    if (kind == ENV_SECTION_SHARED && env->is_arch_overridden && *env->arch && strcasecmp(env->arch, ENV_ARCH)) {
+        FreeEnvSection(env);
+        return;
+    }
+#endif
+    if (kind == ENV_SECTION_SHARED) {
+        internalApplyEnvFileEntry("*", env);
+    } else {
+        pushNewEntry(name, env, kind == ENV_SECTION_WILDCARD);
+    }
+}
+
 static void readEnvFile(BOXFILE* f, const char* filename, int priority)
 {
     if (!box64env_entries)
@@ -443,31 +442,44 @@ static void readEnvFile(BOXFILE* f, const char* filename, int priority)
     if (!box64env_entries_wildcard)
         box64env_entries_wildcard = kh_init(box64env_entry);
 
+    ReadEnvSections(f, filename, priority, registerEnvSection, NULL);
+    box_fclose(f);
+}
+
+void ReadEnvSections(BOXFILE* f, const char* filename, int priority, env_section_callback_t section, void* data)
+{
     box64env_t current_env = { 0 };
     current_env.priority = priority;
-    size_t linesize = 0, len = 0;
     char* current_name = NULL;
-    int current_is_wildcard = 0;
-    int current_is_shared = 0;
-    char line[1024];
-    while ((box_fgets(line, 1024, f)) != NULL) {
+    env_section_kind_t kind = ENV_SECTION_EXACT;
+    char buffer[1024];
+    bool first_line = true;
+    while (box_fgets(buffer, sizeof(buffer), f)) {
+        char* line = buffer;
+        // Skip a UTF-8 BOM before the first section header.
+        if (first_line && !strncmp(line, "\xef\xbb\xbf", 3))
+            line += 3;
+        first_line = false;
         // remove comments
         char* p = strchr(line, '#');
         if (p) *p = '\0';
         trimStringInplace(line);
-        len = strlen(line);
-        if (line[0] == '[' && strchr(line, ']')) {
-            // new entry, push the previous one
+        char* end = line[0] == '[' ? strchr(line, ']') : NULL;
+        if (end) {
             if (current_name)
-                finishEnvFileEntry(current_name, &current_env, current_is_wildcard, current_is_shared);
-            char* end = strchr(line, ']');
+                section(current_name, kind, &current_env, data);
+            else
+                FreeEnvSection(&current_env);
             memset(&current_env, 0, sizeof(current_env));
             current_env.priority = priority;
             box_free(current_name);
-            current_is_shared = (line[1] == '*' && end == line + 2);
-            current_is_wildcard = (!current_is_shared && line[1] == '*' && end > line + 2 && end[-1] == '*');
-            size_t start = current_is_wildcard ? 2 : 1;
-            size_t skip_end = current_is_wildcard ? 1 : 0;
+            kind = ENV_SECTION_EXACT;
+            if (line[1] == '*' && end == line + 2)
+                kind = ENV_SECTION_SHARED;
+            else if (line[1] == '*' && end > line + 2 && end[-1] == '*')
+                kind = ENV_SECTION_WILDCARD;
+            size_t start = kind == ENV_SECTION_WILDCARD ? 2 : 1;
+            size_t skip_end = kind == ENV_SECTION_WILDCARD ? 1 : 0;
             size_t name_len = (uintptr_t)end - (uintptr_t)line - start - skip_end;
             current_name = box_calloc(1, name_len + 1);
             memcpy(current_name, line + start, name_len);
@@ -546,7 +558,7 @@ static void readEnvFile(BOXFILE* f, const char* filename, int priority)
             if (0)
                 ;
             ENVSUPER()
-            else if (len && current_name)
+            else if (filename && current_name)
             {
                 printf_log(LOG_INFO, "BOX64ENV: Warning, unsupported %s=%s for [%s] in %s\n", key, val, current_name, filename);
             }
@@ -558,12 +570,12 @@ static void readEnvFile(BOXFILE* f, const char* filename, int priority)
 #undef VALID
         }
     }
-    // push the last entry
     if (current_name) {
-        finishEnvFileEntry(current_name, &current_env, current_is_wildcard, current_is_shared);
+        section(current_name, kind, &current_env, data);
         box_free(current_name);
+    } else {
+        FreeEnvSection(&current_env);
     }
-    box_fclose(f);
 }
 
 static void initializeEnvFile(const char* filename, int priority)
@@ -587,6 +599,33 @@ static void initializeEnvFile(const char* filename, int priority)
 #endif
     if (f) readEnvFile(f, filename, priority);
 }
+
+#ifdef _WIN32
+// Chromium filters USERPROFILE out of renderer environments but keeps LOCALAPPDATA.
+static const char* profileFromLocalAppData(void)
+{
+    const char* local = GetEnv("LOCALAPPDATA");
+    if (!local || !local[0] || local[1] != ':' || (local[2] != '\\' && local[2] != '/'))
+        return NULL;
+
+    static char path[4096];
+    size_t len = strlen(local);
+    if (len >= sizeof(path))
+        return NULL;
+    for (size_t i = 0; i < len; ++i)
+        path[i] = local[i] == '/' ? '\\' : local[i];
+    while (len && path[len - 1] == '\\')
+        --len;
+    path[len] = '\0';
+
+    static const char suffix[] = "\\AppData\\Local";
+    const size_t suffix_len = sizeof(suffix) - 1;
+    if (len <= 3 + suffix_len || strcasecmp(path + len - suffix_len, suffix))
+        return NULL;
+    path[len - suffix_len] = '\0';
+    return path;
+}
+#endif
 
 void InitializeEnvFiles()
 {
@@ -615,7 +654,11 @@ void InitializeEnvFiles()
     }
 #endif
 
-    char* p = GetEnv(HOME);
+    const char* p = GetEnv(HOME);
+#ifdef _WIN32
+    if (!p)
+        p = profileFromLocalAppData();
+#endif
     if (p) {
         static char tmp[4096];
         int len = snprintf(tmp, sizeof(tmp), "%s" PATHSEP ".box64rc", p);
@@ -667,6 +710,52 @@ static void internalApplyEnvFileEntry(const char* entryname, const box64env_t* e
 #undef ADDRESS
 #undef STRING
 }
+
+#if defined(BOX64EC) && defined(WOA)
+void MergeEnvSection(box64env_t* dest, box64env_t* source, bool overwrite)
+{
+#define COPY_SETTING(name)            \
+    dest->name = source->name;        \
+    dest->is_##name##_overridden = 1; \
+    dest->is_any_overridden = 1;
+#define COPY_NUMERIC(name)                                                                \
+    if (source->is_##name##_overridden && (overwrite || !dest->is_##name##_overridden)) { \
+        COPY_SETTING(name)                                                                \
+    }
+#define INTEGER(NAME, name, default, min, max, wine, dynacache) COPY_NUMERIC(name)
+#define INTEGER64(NAME, name, default, wine, dynacache)         COPY_NUMERIC(name)
+#define BOOLEAN(NAME, name, default, wine, dynacache)           COPY_NUMERIC(name)
+#define ADDRESS(NAME, name, wine, dynacache)                    COPY_NUMERIC(name)
+#define STRING(NAME, name, wine, dynacache)                                               \
+    if (source->is_##name##_overridden && (overwrite || !dest->is_##name##_overridden)) { \
+        box_free(dest->name);                                                             \
+        COPY_SETTING(name)                                                                \
+        source->name = NULL;                                                              \
+    }
+    ENVSUPER()
+#undef INTEGER
+#undef INTEGER64
+#undef BOOLEAN
+#undef ADDRESS
+#undef STRING
+#undef COPY_NUMERIC
+#undef COPY_SETTING
+}
+
+void ApplyEnvDefaults(box64env_t* defaults, int count)
+{
+    bool applied = false;
+    for (int index = count - 1; index >= 0; --index) {
+        if (defaults[index].is_any_overridden) {
+            MergeEnvSection(&box64env, &defaults[index], false);
+            applied = true;
+        }
+        FreeEnvSection(&defaults[index]);
+    }
+    if (applied)
+        applyCustomRules();
+}
+#endif
 
 static char old_entryname[256] = "";
 int ApplyEnvFileEntry(const char* entryname)
@@ -788,6 +877,10 @@ void LoadEnvVariables()
     applyCustomRules();
 }
 
+static void print_nodynarec_range(uintptr_t start, uintptr_t end, uint64_t data, void* userdata) {
+    printf_log(*(int*)userdata, "\tBOX64_NODYNAREC on range %p-%p\n", (void*)start, (void*)end);
+}
+
 void PrintEnvVariables(box64env_t* env, int level)
 {
     if (env->is_any_overridden) printf_log(level, "BOX64ENV: Variables overridden:\n");
@@ -818,8 +911,10 @@ void PrintEnvVariables(box64env_t* env, int level)
         else
             printf_log(level, "\tBOX64_DYNAREC_TEST activated\n");
     }
-    if(env->is_nodynarec_overridden && env->nodynarec_end)
-        printf_log(level, "\tBOX64_NODYNAREC on range %p-%p\n", (void*)box64env.nodynarec_start, (void*)box64env.nodynarec_end);
+    if(env->is_nodynarec_overridden && nodynarec_tree) {
+        int lv = level;
+        rbtree_walk(nodynarec_tree, print_nodynarec_range, &lv);
+    }
 
 }
 
@@ -1062,9 +1157,7 @@ int IsAddrNeedReloc(uintptr_t addr)
     int test = env->is_dynacache_overridden?env->dynacache:box64env.dynacache;
     if(test!=1)
         return 0;
-    uintptr_t end = env->nodynarec_end?env->nodynarec_end:box64env.nodynarec_end;
-    uintptr_t start = env->nodynarec_start?env->nodynarec_start:box64env.nodynarec_start;
-    if(end && addr>=start && addr<end)
+    if(nodynarec_tree && rb_get(nodynarec_tree, addr))
         return 0;
      // don't do serialize for program that needs dirty=1 or 2 (maybe 1 is ok?)
     if(env && env->is_dynarec_dirty_overridden && env->dynarec_dirty)
@@ -1072,12 +1165,12 @@ int IsAddrNeedReloc(uintptr_t addr)
     if((!env || !env->is_dynarec_dirty_overridden) && box64env.dynarec_dirty)
         return 0;
    #ifdef HAVE_TRACE
-    end = env->dynarec_test_end?env->dynarec_test_end:box64env.dynarec_test_end;
-    start = env->dynarec_test_start?env->dynarec_test_start:box64env.dynarec_test_start;
+    uintptr_t end = env->dynarec_test_end?env->dynarec_test_end:box64env.dynarec_test_end;
+    uintptr_t start = env->dynarec_test_start?env->dynarec_test_start:box64env.dynarec_test_start;
     if(end && addr>=start && addr<end)
         return 0;
     test = env->is_dynarec_trace_overridden?env->dynarec_trace:box64env.dynarec_trace;
-    if(test && trace_end && addr>=trace_start && addr<trace_end)
+    if(test && !trace_all && trace_tree && rb_get(trace_tree, addr))
         return 0;
     #endif
     return 1;

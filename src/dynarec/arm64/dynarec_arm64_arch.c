@@ -96,8 +96,8 @@ static int arch_build(dynarec_arm_t* dyn, int ninst, arch_build_t* arch, int noa
 {
     memset(arch, 0, sizeof(arch_build_t));
     // flags
-#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
-    // Box64EC restarts ninst from its start, so record the native flags live at its entry
+#ifdef _WIN32
+    // The Windows exception handler needs the native flags live at instruction entry.
     uint8_t flags = dyn->insts[ninst].nat_flags_in;
     int normal_carry = dyn->insts[ninst].normal_carry_in;
 #else
@@ -174,8 +174,8 @@ static int arch_build(dynarec_arm_t* dyn, int ninst, arch_build_t* arch, int noa
             arch->ymm = 1;
             arch->ymm_.ymm0 = dyn->insts[ninst].ymm0_out;
         }
-        // x87 top
-        if((dyn->use_x87 || dyn->insts[ninst].x87_used) && dyn->insts[ninst].n.x87stack) {
+        // A stack-only pop can leave a pending TOP change without a cached x87 register.
+        if(dyn->insts[ninst].n.x87stack) {
             arch->x87 = 1;
             arch->x87_.delta = dyn->insts[ninst].n.x87stack;
         }
@@ -286,15 +286,14 @@ void* populate_arch(dynarec_arm_t* dyn, void* p, size_t tot_sz)
 // NZCV V
 #define NZCV_V      28
 
-#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
+#ifdef _WIN32
 typedef ARM64_NT_CONTEXT arm_signal_context_t;
 #define PSTATE(p)   ((p)->Cpsr)
-#elif !defined(_WIN32) // TODO: Implemented this for Win32
+#else
 typedef ucontext_t arm_signal_context_t;
 #define PSTATE(p)   ((p)->uc_mcontext.pstate)
 #endif
 
-#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE) || !defined(_WIN32)
 void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintptr_t x64pc)
 {
     if(!db->arch_size || !db->arch)
@@ -331,25 +330,27 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     }
     SUPER()
     #undef GO
-#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
-    // Box64EC restarts ninst from its start: the caches are the state after ninst-1, but the flags must be
-    // the entry state of ninst, which differs from ninst-1's when ninst is a jump target
-    flags = NULL;
+    // The interrupted instruction's entry state tells us whether the deferred
+    // flags in memory are still live. The previous instruction may be on another path.
     arch_arch_t* entry = (i > ninst) ? arch : next;
-    if((i > ninst || (uintptr_t)next < (uintptr_t)db->arch + db->arch_size) && entry->flags)
-        flags = (arch_flags_t*)((uintptr_t)entry + sizeof(arch_arch_t));
-    // without a record the flags are in xFlags and the df left in memory is stale
-    if(!flags)
-        emu->df = d_none;
+    int has_entry = (uintptr_t)entry < (uintptr_t)db->arch + db->arch_size;
+    arch_flags_t* entry_flags = NULL;
+    if(has_entry && entry->flags)
+        entry_flags = (arch_flags_t*)((uintptr_t)entry + sizeof(arch_arch_t));
+    int deferred = entry_flags && entry_flags->defered;
+#ifdef _WIN32
+    flags = entry_flags;
+#else
+    if(!has_entry)
+        deferred = !flags || flags->defered;
 #endif
+    if(deferred) {
+        CHECK_FLAGS(emu);
+    } else {
+        emu->df = d_none;
+    }
     if(flags) {
-        dynarec_log_prefix(0, LOG_INFO, " flags[%s-%s%s%s%s] ", flags->defered?"defered":"", flags->nf?"S":"", flags->vf?"O":"", flags->eq?"Z":"", flags->cf?(flags->inv_cf?"C(inv)":"C"):"");
-        if(flags->defered) {
-            CHECK_FLAGS(emu);
-            //return;
-        } else {
-            emu->df = d_none;
-        }
+        dynarec_log_prefix(0, LOG_INFO, " flags[%s-%s%s%s%s] ", deferred?"defered":"", flags->nf?"S":"", flags->vf?"O":"", flags->eq?"Z":"", flags->cf?(flags->inv_cf?"C(inv)":"C"):"");
         if(flags->nf) {
             CONDITIONAL_SET_FLAG(PSTATE(p)&(1<<NZCV_N), F_SF);
         }
@@ -370,7 +371,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
             CONDITIONAL_SET_FLAG(PSTATE(p)&(1<<NZCV_V), F_PF);
         }
     }
-#if defined(BOX64EC) || defined(WOWBOX64_DARWIN_WINE)
+#ifdef _WIN32
     // the NEON registers are part of the context
     struct { __uint128_t* vregs; } fpsimd_ec = { (__uint128_t*)p->V }, *fpsimd = &fpsimd_ec;
 #else
@@ -452,7 +453,6 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     }
     dynarec_log_prefix(0, LOG_INFO, "\n");
 }
-#endif
 
 int arch_unaligned(dynablock_t* db, uintptr_t x64pc)
 {

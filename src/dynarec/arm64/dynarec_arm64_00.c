@@ -49,6 +49,7 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
     int cacheupd = 0;
 
     opcode = F8;
+    int update_fip = rex.is32bits && x87_updates_ip(opcode, addr);
     MAYUSE(eb1);
     MAYUSE(eb2);
     MAYUSE(j64);
@@ -511,9 +512,10 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                 INST_NAME("DAA");
                 MESSAGE(LOG_DUMP, "Need Optimization (DAA)\n");
                 READFLAGS(X_AF|X_CF);
-                SETFLAGS(X_ALL, SF_SET_DF);
+                SETFLAGS(X_ALL, SF_SET_NODF);
                 UXTBx(x1, xRAX);
                 CALL_(const_daa8, x1, 0);
+                dyn->f = status_none;
                 BFIz(xRAX, x1, 0, 8);
             } else {
                 INST_NAME("Illegal 27");
@@ -586,9 +588,10 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                 INST_NAME("DAS");
                 MESSAGE(LOG_DUMP, "Need Optimization (DAS)\n");
                 READFLAGS(X_AF|X_CF);
-                SETFLAGS(X_ALL, SF_SET_DF);
+                SETFLAGS(X_ALL, SF_SET_NODF);
                 UXTBx(x1, xRAX);
                 CALL_(const_das8, x1, 0);
+                dyn->f = status_none;
                 BFIz(xRAX, x1, 0, 8);
             } else {
                 INST_NAME("Illegal 2F");
@@ -690,9 +693,10 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                 INST_NAME("AAA");
                 MESSAGE(LOG_DUMP, "Need Optimization (AAA)\n");
                 READFLAGS(X_AF);
-                SETFLAGS(X_ALL, SF_SET_DF);
+                SETFLAGS(X_ALL, SF_SET_NODF);
                 UXTHx(x1, xRAX);
                 CALL_(const_aaa16, x1, 0);
+                dyn->f = status_none;
                 BFIz(xRAX, x1, 0, 16);
             } else {
                 INST_NAME("Illegal 37");
@@ -768,9 +772,10 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                 INST_NAME("AAS");
                 MESSAGE(LOG_DUMP, "Need Optimization (AAS)\n");
                 READFLAGS(X_AF);
-                SETFLAGS(X_ALL, SF_SET_DF);
+                SETFLAGS(X_ALL, SF_SET_NODF);
                 UXTHw(x1, xRAX);
                 CALL_(const_aas16, x1, 0);
+                dyn->f = status_none;
                 BFIx(xRAX, x1, 0, 16);
             } else {
                 INST_NAME("Illegal 3F");
@@ -5360,5 +5365,9 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
             DEFAULT;
     }
 
-     return addr;
+    if (update_fip && *ok > 0) {
+        GETIP(ip);
+        STRw_U12(xRIP, xEmu, offsetof(x64emu_t, fpu_ip));
+    }
+    return addr;
 }

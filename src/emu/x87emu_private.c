@@ -32,6 +32,7 @@ void reset_fpu(x64emu_t* emu)
         fpu_ld80_clear(emu, i);
     emu->cw.x16 = 0x37F;
     emu->sw.x16 = 0x0000;
+    emu->fpu_ip = 0;
     emu->fpu_stack = 0;
     emu->fpu_tags = TAGS_EMPTY;
 }
@@ -309,7 +310,8 @@ void fpu_loadenv(x64emu_t* emu, char* p, int b16)
         // tagword: 2bits*8
         // tags... (only full = 0b11 / free = 0b00)
         emu->fpu_tags = *(p16++);
-        // intruction pointer: 16bits
+        if (BOX64ENV(x87fip))
+            emu->fpu_ip = *p16;
         // data (operand) pointer: 16bits
         // last opcode: 11bits save: 16bits restaured (1st and 2nd opcode only)
     } else {
@@ -319,7 +321,8 @@ void fpu_loadenv(x64emu_t* emu, char* p, int b16)
         // tagword: 2bits*8
         // tags... (only free = 0b11 / full = 0b00)
         emu->fpu_tags = *(p32++);
-        // intruction pointer: 16bits
+        if (BOX64ENV(x87fip))
+            emu->fpu_ip = *p32;
         // data (operand) pointer: 16bits
         // last opcode: 11bits save: 16bits restaured (1st and 2nd opcode only)
     }
@@ -336,6 +339,8 @@ void fpu_savenv(x64emu_t* emu, char* p, int b16)
         // tagword: 2bits*8
         // tags...
         *p16++ = emu->fpu_tags;
+        if (BOX64ENV(x87fip))
+            *p16 = emu->fpu_ip;
     } else {
         uint32_t* p32 = (uint32_t*)p;
         *p32++ = emu->cw.x16;
@@ -343,7 +348,8 @@ void fpu_savenv(x64emu_t* emu, char* p, int b16)
         // tagword: 2bits*8
         // tags...
         *p32++ = emu->fpu_tags;
-
+        if (BOX64ENV(x87fip))
+            *p32 = emu->fpu_ip;
     }
     // other stuff are not pushed....
 }
@@ -399,7 +405,7 @@ void fpu_fxsave32(x64emu_t* emu, void* ed)
         tags |= (((emu->fpu_tags>>(i*2))&0b11)?0:1)<<i;
     p->TagWord = tags;
     p->ErrorOpcode = 0;
-    p->ErrorOffset = 0;
+    p->ErrorOffset = BOX64ENV(x87fip) ? emu->fpu_ip : 0;
     p->ErrorSelector = 0;
     p->DataOffset = 0;
     p->DataSelector = 0;
@@ -442,6 +448,8 @@ void fpu_fxsave64(x64emu_t* emu, void* ed)
 void fpu_fxrstor32(x64emu_t* emu, void* ed)
 {
     xsave32_t *p = (xsave32_t*)ed;
+    if (BOX64ENV(x87fip))
+        emu->fpu_ip = p->ErrorOffset;
     emu->cw.x16 = p->ControlWord;
     emu->sw.x16 = p->StatusWord;
     emu->mxcsr.x32 = p->MxCsr;
@@ -520,7 +528,7 @@ static void save_xstate(x64emu_t* emu, void* ed, int is32bits, uint32_t mask, in
             tags |= (((emu->fpu_tags>>(i*2))&0b11)?0:1)<<i;
         p->TagWord = tags;
         p->ErrorOpcode = 0;
-        p->ErrorOffset = 0;
+        p->ErrorOffset = is32bits && BOX64ENV(x87fip) ? emu->fpu_ip : 0;
         p->DataOffset = 0;
         // copy FPU/MMX regs...
         for(int i=0; i<8; ++i)
@@ -573,6 +581,8 @@ void fpu_xrstor_mask(x64emu_t* emu, void* ed, int is32bits, uint64_t mask) {
     uint32_t to_init = rfbm & ~h->xstate_bv;
     // check componant to restore
     if(to_restore&0b001) {
+        if (is32bits && BOX64ENV(x87fip))
+            emu->fpu_ip = p->ErrorOffset;
         emu->cw.x16 = p->ControlWord;
         emu->sw.x16 = p->StatusWord;
         emu->top = emu->sw.f.F87_TOP;

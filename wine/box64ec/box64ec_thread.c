@@ -12,6 +12,7 @@
 #include "custommem.h"
 #include "debug.h"
 #include "env.h"
+#include "hbreak.h"
 #include "os.h"
 #include "sysinfo.h"
 #include "x64emu.h"
@@ -65,6 +66,23 @@ NTSTATUS WINAPI ThreadInit(void)
         WinFree(emu);
         return STATUS_NO_MEMORY;
     }
+
+#ifdef WOA
+    void* stack = NULL;
+    SIZE_T stack_size = 0x40000;
+    NTSTATUS status = NtAllocateVirtualMemory(NtCurrentProcess(), &stack, 0, &stack_size,
+                                             MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
+    if (status) {
+        Box64EC_FreeCallretStack(emu);
+        area->SuspendDoorbell = NULL;
+        area->EmulatorData[EC_DATA_THR] = NULL;
+        WinFree(thr);
+        WinFree(emu);
+        return status;
+    }
+    area->EmulatorStackLimit = (uintptr_t)stack;
+    area->EmulatorStackBase = (uintptr_t)stack + stack_size;
+#endif
 
     emu->context = &Box64EC_Context;
     for (int i = 0; i < 16; ++i)
@@ -123,11 +141,20 @@ static void free_thread_state(CHPE_V2_CPU_AREA_INFO* area)
     emu = InterlockedExchangePointer(&area->EmulatorData[EC_DATA_EMU], NULL);
     thr = InterlockedExchangePointer(&area->EmulatorData[EC_DATA_THR], NULL);
     if (emu) {
+        setDebugRegisters(emu, (const uint64_t[8]){0});
         Box64EC_FreeCallretStack(emu);
         FreeX64Emu(&emu);
     }
-    if (thr)
+    if (thr) {
+#ifdef WOA
+        void* stack = (void*)(uintptr_t)area->EmulatorStackLimit;
+        SIZE_T stack_size = 0;
+        area->EmulatorStackLimit = 0;
+        area->EmulatorStackBase = 0;
+        NtFreeVirtualMemory(NtCurrentProcess(), &stack, &stack_size, MEM_RELEASE);
+#endif
         WinFree(thr);
+    }
 }
 
 void WINAPI ThreadTerm(HANDLE handle, LONG exit_code)
@@ -184,8 +211,10 @@ void WINAPI ThreadTerm(HANDLE handle, LONG exit_code)
         return;
     }
 
+    mutex_lock(&Box64EC_Context.mutex_dyndump);
     status = NtSuspendThread(thread, NULL);
     if (status) {
+        mutex_unlock(&Box64EC_Context.mutex_dyndump);
         printf_log(LOG_DEBUG, "box64ec ThreadTerm handle=%p suspend failed=%08x\n",
                          handle, (unsigned)status);
         NtClose(thread);
@@ -197,10 +226,7 @@ void WINAPI ThreadTerm(HANDLE handle, LONG exit_code)
     printf_log(LOG_DEBUG, "box64ec ThreadTerm handle=%p status=%08x area=%p\n",
                      handle, (unsigned)exit_code, area);
 
-    if (!area) {
-        NtClose(thread);
-        return;
-    }
     free_thread_state(area);
+    mutex_unlock(&Box64EC_Context.mutex_dyndump);
     NtClose(thread);
 }

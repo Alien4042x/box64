@@ -99,7 +99,12 @@ uintptr_t dynarec64_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                 case 0xE7:
                     INST_NAME("SMSW Ed");
                     ed = TO_NAT((nextop & 7) + (rex.b << 3));
-                    MOV32w(ed, (1<<0) | (1<<4)); // only PE and ET set...
+                    if (rex.is66 && !rex.w) {
+                        MOV32w(x1, (uint16_t)X86_SMSW_CR0);
+                        BFIx(ed, x1, 0, 16);
+                    } else {
+                        MOV32w(ed, X86_SMSW_CR0);
+                    }
                     break;
                 case 0xF9:
                     INST_NAME("RDTSCP");
@@ -149,9 +154,9 @@ uintptr_t dynarec64_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                     case 4:
                         INST_NAME("SMSW Ew");
                         addr = geted(dyn, addr, ninst, nextop, &wback, x2, &fixedaddress, NULL, 0, 0, rex, NULL, 0, 0);
-                        // dummy for now... Do I need to track CR0 state?
-                        MOV32w(x1, (1<<0) | (1<<4)); // only PE and ET set...
+                        MOV32w(x1, (uint16_t)X86_SMSW_CR0);
                         STURH_I9(x1, wback, 0);
+                        SMWRITE();
                         break;
                     default:
                         DEFAULT;
@@ -224,7 +229,13 @@ uintptr_t dynarec64_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
             }
             BARRIER(BARRIER_FLOAT);
             GETIP(ip);
+            #if defined(WOW64)
+            STORE_XEMU_CALL(xRIP);
+            CALL(const_native_ud, -1);
+            LOAD_XEMU_CALL(xRIP);
+            #else
             UDF(0);
+            #endif
             jump_to_epilog(dyn, 0, xRIP, ninst);
             *need_epilog = 0;
             *ok = 0;
@@ -2023,7 +2034,7 @@ uintptr_t dynarec64_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                     case 7:
                         INST_NAME("CLFLUSH Ed");
                         addr = geted(dyn, addr, ninst, nextop, &ed, x1, &fixedaddress, NULL, 0, 0, rex, NULL, 0, 0);
-                        DC_CIVAC(ed);
+                        CLFLUSH(ed);
                         SMDMB();
                         break;
                     default:
@@ -2624,40 +2635,28 @@ uintptr_t dynarec64_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
             nextop = F8;
             if(MODREG) switch((nextop>>3)&7) {
             case 6:
-                if(rex.rep==2 || !rex.rep) {
-                    if(rex.rep==2)
-                        INST_NAME("RDSEED Ed");
-                    else
-                        INST_NAME("RDRAND Ed");
-                    SETFLAGS(X_ALL, SF_SET_NODF);
-                    SET_DFNONE();
-                    GETED(0);
-                    IFX(X_OF|X_SF|X_ZF|X_PF|X_AF) {
-                        MOV32w(x1, (1<<F_OF)|(1<<F_SF)|(1<<F_ZF)|(1<<F_PF)|(1<<F_AF));
-                        BICw(xFlags, xFlags, x1);
-                    }
-                    if(cpuext.rndr) {
-                        MRS_rndr(x1);
-                        IFX(X_CF) { CSETw(x3, cNE); }
-                    } else {
-                        CALL(rex.w?const_random64:const_random32, x1);
-                        IFX(X_CF) { MOV32w(x3, 1); }
-                    }
-                    IFX(X_CF) { BFIw(xFlags, x3, F_CF, 1); }
-                    MOVxw_REG(ed, x1);
-                } else {
-                    DEFAULT;
-                }
-                break;
             case 7:
-                INST_NAME("RDPID Ed");
-                SETFLAGS(X_CF, SF_SUBSET);
-                GETED(0);
-                CALL_(const_helper_getcpu, ed, x2);
-                IFX(X_CF) {
-                    MOV32w(x2, 1);
-                    BFIw(xFlags, x2, F_CF, 1);
+                if((nextop & 0x38) == 0x38) {
+                    INST_NAME("RDSEED Ed");
+                } else {
+                    INST_NAME("RDRAND Ed");
                 }
+                SETFLAGS(X_ALL, SF_SET_NODF);
+                SET_DFNONE();
+                GETED(0);
+                IFX(X_OF|X_SF|X_ZF|X_PF|X_AF) {
+                    MOV32w(x1, (1<<F_OF)|(1<<F_SF)|(1<<F_ZF)|(1<<F_PF)|(1<<F_AF));
+                    BICw(xFlags, xFlags, x1);
+                }
+                if(cpuext.rndr) {
+                    MRS_rndr(x1);
+                    IFX(X_CF) { CSETw(x3, cNE); }
+                } else {
+                    CALL(rex.w?const_random64:const_random32, x1);
+                    IFX(X_CF) { MOV32w(x3, 1); }
+                }
+                IFX(X_CF) { BFIw(xFlags, x3, F_CF, 1); }
+                MOVxw_REG(ed, x1);
                 break;
             default:
                 DEFAULT;
@@ -2711,13 +2710,6 @@ uintptr_t dynarec64_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                     }
                     SMWRITE();
                 }
-                break;
-            case 4:
-                INST_NAME("Unsupported XSAVEC Ed");
-                FAKEED;
-                BARRIER(BARRIER_FLOAT);
-                GETIP(ip);
-                UDF(0);
                 break;
             default:
                 DEFAULT;

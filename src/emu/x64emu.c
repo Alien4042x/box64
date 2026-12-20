@@ -144,11 +144,15 @@ void SetupX64Emu(x64emu_t *emu, x64emu_t *ref)
 #ifdef HAVE_TRACE
 void SetTraceEmu(uintptr_t start, uintptr_t end)
 {
-    if (trace_addrs) {
-        box_free(trace_addrs);
-        trace_addrs = NULL;
+    ranges_reset(&trace_tree);
+    trace_all = 0;
+    if (end == 0) {
+        trace_all = 1;
+    } else if (end > start) {
+        if (!trace_tree)
+            trace_tree = rbtree_init("trace");
+        rb_set(trace_tree, start, end, 1);
     }
-    trace_addrs_count = 0;
 
     if(my_context->zydis) {
         if (end == 0) {
@@ -159,24 +163,6 @@ void SetTraceEmu(uintptr_t start, uintptr_t end)
             }
         }
     }
-    trace_start = start;
-    trace_end = end;
-}
-
-void SetTraceAddrs(uintptr_t* addrs, int count)
-{
-    trace_start = 0;
-    trace_end = 1;
-
-    if (trace_addrs)
-        box_free(trace_addrs);
-
-    trace_addrs = (uintptr_t*)box_malloc(count * sizeof(uintptr_t));
-    memcpy(trace_addrs, addrs, count * sizeof(uintptr_t));
-    trace_addrs_count = count;
-
-    if(my_context->zydis)
-        printf_log(LOG_INFO, "Setting trace on %d specific address(es)\n", count);
 }
 #endif
 
@@ -240,6 +226,7 @@ void CloneEmu(x64emu_t *newemu, const x64emu_t* emu)
     memcpy(newemu->fpu_ld, emu->fpu_ld, sizeof(emu->fpu_ld));
     memcpy(newemu->fpu_ll, emu->fpu_ll, sizeof(emu->fpu_ll));
     newemu->fpu_tags = emu->fpu_tags;
+    newemu->fpu_ip = emu->fpu_ip;
     newemu->cw = emu->cw;
     newemu->sw = emu->sw;
     newemu->top = emu->top;
@@ -270,6 +257,7 @@ void CopyEmu(x64emu_t *newemu, const x64emu_t* emu)
     memcpy(newemu->fpu_ld, emu->fpu_ld, sizeof(emu->fpu_ld));
     memcpy(newemu->fpu_ll, emu->fpu_ll, sizeof(emu->fpu_ll));
     newemu->fpu_tags = emu->fpu_tags;
+    newemu->fpu_ip = emu->fpu_ip;
     newemu->cw = emu->cw;
     newemu->sw = emu->sw;
     newemu->top = emu->top;
@@ -1700,10 +1688,14 @@ uintptr_t GetSegmentBaseEmu(x64emu_t* emu, int seg)
     if (seg == _FS)
         return emu->segs_offs[_FS];
 #endif
+#ifdef WOW64
+    return seg == _FS ? emu->segs_offs[_FS] : 0;
+#else
     if(emu->segs[seg]) {
         emu->segs_offs[seg] = (uintptr_t)GetSegmentBase(emu, emu->segs[seg]);
         //printf_log(LOG_DEBUG, "%04d|GetSegmentBaseEmu seg=%d(%x), offs=%p\n", GetTID(), seg, emu->segs[seg], (void*)emu->segs_offs[seg]);
     }
 
     return emu->segs_offs[seg];
+#endif
 }

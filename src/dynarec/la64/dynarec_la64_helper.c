@@ -1652,6 +1652,9 @@ static void sse_reflectcache(dynarec_la64_t* dyn, int ninst, int s1)
 // get lasx register for a SSE reg, create the entry if needed
 int avx_get_reg(dynarec_la64_t* dyn, int ninst, int s1, int a, int forwrite, int width)
 {
+    if (width == LSX_AVX_WIDTH_128 && !forwrite && dyn->lsx.avxcache[a].v == -1)
+        return sse_get_reg(dyn, ninst, s1, a, 0);
+
     dyn->lsx.ymm_used |= 1 << a;
     sse_save_entry_cache(dyn, a);
     if (width == LSX_AVX_WIDTH_256) {
@@ -1932,7 +1935,7 @@ void fpu_reset_cache(dynarec_la64_t* dyn, int ninst, int reset_n)
     // for STEP 2 & 3, just need to refresh with current, and undo the changes (push & swap)
     dyn->lsx = dyn->insts[ninst].lsx;
     lsxcacheUnwind(&dyn->lsx);
-    uint16_t ymm_pending = dyn->insts[ninst].vector_liveness.ymm_pending;
+    uint16_t ymm_pending = dyn->insts[ninst].vector_liveness.pending.ymm_upper;
     for (int i = 0; i < 16; ++i)
         if (dyn->lsx.avxcache[i].v != -1)
             dyn->lsx.avxcache[i].upper_zero_pending = (ymm_pending >> i) & 1;

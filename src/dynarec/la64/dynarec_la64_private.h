@@ -116,9 +116,9 @@ typedef struct vector_liveness_s {
     vector_upper_t use;
     vector_upper_t def;
     vector_upper_t live;
+    vector_upper_t zero;
+    vector_upper_t pending;
     uint16_t xmm_tracked;
-    uint16_t ymm_zero;
-    uint16_t ymm_pending;
     uint8_t xmm_copy_src;
     uint8_t xmm_copy_dst;
 } vector_liveness_t;
@@ -212,6 +212,7 @@ typedef struct dynarec_la64_s {
     int*                 jmps;       // variable array of jump instructions
     int                  jmp_sz;
     int                  jmp_cap;
+    struct dynarec_workspace_s* workspace;
     int                  peeking_flags;
     int*                 predecessor;// single array of all predecessor
     dynablock_t*         dynablock;

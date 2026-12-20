@@ -9,6 +9,7 @@
 #include "env.h"
 #include "sysinfo.h"
 #include "box64context.h"
+#include "build_info.h"
 #include "custommem.h"
 #include "darwin_pe_cache.h"
 #include "hostext.h"
@@ -35,6 +36,15 @@ uint64_t Box64EC_EcCodeBitmapLimit = 1ull << 39;
 box64context_t Box64EC_Context;
 box64context_t* my_context = &Box64EC_Context;
 
+#ifdef WOA
+void WINAPI ProcessTerm(HANDLE process, BOOL is_post, NTSTATUS status)
+{
+    (void)process;
+    (void)is_post;
+    (void)status;
+}
+#endif
+
 NTSTATUS WINAPI ProcessInit(void)
 {
     char filename[MAX_PATH];
@@ -49,7 +59,11 @@ NTSTATUS WINAPI ProcessInit(void)
     DWORD length = GetModuleFileNameA(NULL, filename, sizeof(filename));
     if (length && length < sizeof(filename)) {
         const char* profile = strrchr(filename, '\\');
-        ApplyEnvFileEntry(profile ? profile + 1 : filename);
+        profile = profile ? profile + 1 : filename;
+        ApplyEnvFileEntry(profile);
+#ifdef WOA
+        Box64EC_ApplyServiceProfile(profile);
+#endif
     }
 
 #ifdef DYNAREC
@@ -65,6 +79,7 @@ NTSTATUS WINAPI ProcessInit(void)
 #endif
 
     InitializeSystemInfo();
+    if (!BOX64ENV(nobanner)) PrintBox64Version(1);
     // as computeRDTSC on Linux: RDTSC reports the slow hardware counter at 2 GHz or more, and CPUID with it
     while ((box64_sysinfo.frequency << box64_rdtsc_shift) < 2000000000 && box64_rdtsc_shift < 31)
         ++box64_rdtsc_shift;

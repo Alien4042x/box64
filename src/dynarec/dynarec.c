@@ -279,7 +279,11 @@ void EmuRun(x64emu_t* emu, int use_dynarec, int no_alt)
             skip = 1;
         } else
             R_RIP = (uintptr_t)getAlternate((void*)R_RIP);
-        if(!BOX64ENV(dynarec) || !use_dynarec)
+        if(!BOX64ENV(dynarec) || !use_dynarec
+        #ifdef BOX64EC
+            || Box64EC_IsDynamicCodeBlocked()
+        #endif
+        )
             Run(emu, 0);
         else {
             int newis32bits = (emu->segs[_CS]==0x23);
@@ -287,6 +291,10 @@ void EmuRun(x64emu_t* emu, int use_dynarec, int no_alt)
                 is32bits = newis32bits;
                 running32bits = 1;
             }
+            #ifdef _WIN32
+            // Let the interpreter consume RF on the first resumed instruction.
+            if (ACCESS_FLAG(F_RF)) skip = 1;
+            #endif
             dynablock_t* block = (skip || ACCESS_FLAG(F_TF))?NULL:fastDBGetBlock(emu, R_RIP, 1, is32bits);
             #ifdef HAVE_ALTJUMP
             if(skip && no_alt) {

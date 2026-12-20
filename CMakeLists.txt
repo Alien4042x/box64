@@ -52,8 +52,9 @@ option(LARCH64_ABI_1 "Set to ON if building for Loongarch64 ABI 1.0 system" ${LA
 option(GDBJIT "Set to ON to enable GDB JIT support" ${GDBJIT})
 option(WOW64 "Set to ON if you want a WOW64 PE build in addition")
 option(WOWBOX64_DARWIN_WINE "Build WowBox64 for Wine on macOS" OFF)
-option(ARM64EC "Build the Box64EC PE DLL" OFF)
+option(ARM64EC "Set to ON to build the Box64EC PE DLL" OFF)
 option(BOX64EC_DARWIN_WINE "Build Box64EC for Wine on macOS" OFF)
+option(WOA "Build the DLLs for native Windows on Arm" OFF)
 option(BOX64_KDE_PROFILE_PLUGIN "Build the Dolphin/KIO Box64 profile properties plugin when KF5 or KF6 is available" OFF)
 option(BUNDLE_X86_LIBS "Set to ON to download and install the x86 and x86_64 libraries bundle from the latest GitHub release during the install" OFF)
 
@@ -139,7 +140,7 @@ option(NO_LIB_INSTALL "Set ON to not install a few x86_64 libs that are used by 
 option(NO_CONF_INSTALL "Set ON to not install config files" ${NO_CONF_INSTALL})
 
 # Box32 is not supported on static, Android or Termux builds
-if(STATICBUILD OR ANDROID OR TERMUX OR WINLATOR_GLIBC)
+if(STATICBUILD OR ANDROID OR TERMUX)
     if(BOX32)
         message(STATUS "Box32 is not supported on this target, disabling it")
     endif()
@@ -509,6 +510,7 @@ set(ELFLOADER_SRC
     "${BOX64_ROOT}/src/tools/fileutils.c"
     "${BOX64_ROOT}/src/tools/pathcoll.c"
     "${BOX64_ROOT}/src/tools/rbtree.c"
+    "${BOX64_ROOT}/src/tools/ranges.c"
     "${BOX64_ROOT}/src/tools/env.c"
     "${BOX64_ROOT}/src/tools/dynacache.c"
     "${BOX64_ROOT}/src/tools/wine_tools.c"
@@ -911,15 +913,21 @@ if(TERMUX)
     )
 endif()
 
-set(LIBBOX64_WRAPPEDS)
-if(LIBBOX64)
-    set(LIBBOX64_WRAPPEDS "${BOX64_ROOT}/src/wrapped/wrappedlibpython.c")
+if(NOT STATICBUILD AND (ARM_DYNAREC OR RV64_DYNAREC OR LARCH64_DYNAREC))
+    list(APPEND WRAPPEDS "${BOX64_ROOT}/src/wrapped/wrappedlibpython.c")
+    set(LIBPYTHON_SUPPORT_SRC
+        "${BOX64_ROOT}/libbox64/src/libpython_slots.c"
+        "${BOX64_ROOT}/libbox64/src/libpython_va.c"
+        "${BOX64_ROOT}/libbox64/src/libpython_varargs.c"
+        "${BOX64_ROOT}/libbox64/src/libpython_tramp.S")
+    set_source_files_properties(${LIBPYTHON_SUPPORT_SRC} PROPERTIES COMPILE_OPTIONS "${CFLAGS}")
+    set_source_files_properties("${BOX64_ROOT}/src/librarian/library.c" PROPERTIES COMPILE_DEFINITIONS HAVE_WRAPPED_LIBPYTHON)
 endif()
 
 # If BOX64_ROOT contains a ".c", the build breaks...
 string(REPLACE ".c" "_private.h" MODROOT ${BOX64_ROOT})
 set(WRAPPEDS_HEAD "${BOX64_ROOT}/src/wrapped/wrappedd3dadapter9_genvate.h")
-foreach(A ${WRAPPEDS} ${LIBBOX64_WRAPPEDS})
+foreach(A ${WRAPPEDS})
     string(REPLACE ".c" "_private.h" C ${A})
     string(REPLACE "${MODROOT}" "${BOX64_ROOT}" B ${C})
     set(WRAPPEDS_HEAD ${WRAPPEDS_HEAD} ${B})
@@ -1364,17 +1372,7 @@ set_source_files_properties(${OS_LINUX_SRC} ${ELFLOADER_SRC} ${INTERPRETER} ${WR
 
 set_source_files_properties(${BOX64_SUPPORT_SRC} PROPERTIES COMPILE_OPTIONS "${CFLAGS}")
 if(LIBBOX64)
-    set_source_files_properties(
-        "${BOX64_ROOT}/libbox64/src/libbox64.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_slots.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_va.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_varargs.c"
-        "${BOX64_ROOT}/src/wrapped/wrappedlibpython.c"
-        PROPERTIES COMPILE_OPTIONS "${CFLAGS}")
-endif()
-
-if(LIBBOX64)
-    set_source_files_properties("${BOX64_ROOT}/libbox64/src/libpython_tramp.S" PROPERTIES COMPILE_OPTIONS "${CFLAGS};-fPIC")
+    set_source_files_properties("${BOX64_ROOT}/libbox64/src/libbox64.c" PROPERTIES COMPILE_OPTIONS "${CFLAGS}")
 endif()
 
 # creates git_head.h
@@ -1409,12 +1407,7 @@ endif()
 if(LIBBOX64)
     add_library(libbox64_support OBJECT
         ${BOX64_SUPPORT_SRC}
-        "${BOX64_ROOT}/libbox64/src/libbox64.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_slots.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_va.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_varargs.c"
-        "${BOX64_ROOT}/libbox64/src/libpython_tramp.S"
-        ${LIBBOX64_WRAPPEDS})
+        "${BOX64_ROOT}/libbox64/src/libbox64.c")
     target_compile_definitions(libbox64_support PRIVATE LIBBOX64)
     add_dependencies(libbox64_support WRAPPERS)
     if(BOX32)
@@ -1422,7 +1415,7 @@ if(LIBBOX64)
     endif()
 endif()
 
-add_library(mainobj OBJECT ${OS_LINUX_SRC} ${ELFLOADER_SRC} ${WRAPPEDS} ${WRAPPEDS32})
+add_library(mainobj OBJECT ${OS_LINUX_SRC} ${ELFLOADER_SRC} ${WRAPPEDS} ${WRAPPEDS32} ${LIBPYTHON_SUPPORT_SRC})
 add_dependencies(mainobj generate_git_head_target)
 add_dependencies(mainobj generate_dynacache_hashes)
 
@@ -1760,6 +1753,15 @@ string(REPLACE ";" "," DYNAREC_ASM_STR "${DYNAREC_ASM}")
 string(REPLACE ";" "," DYNAREC_PASS_STR "${DYNAREC_PASS}")
 string(REPLACE ";" "," INTERPRETER_STR "${INTERPRETER}")
 
+if(WOA)
+    if(NOT WOW64 AND NOT ARM64EC)
+        message(FATAL_ERROR "WOA requires ARM64EC or WOW64")
+    endif()
+    if(WOW64 AND NOT ARM_DYNAREC)
+        message(FATAL_ERROR "Building native WOWBox64 requires ARM_DYNAREC")
+    endif()
+endif()
+
 if(WOW64 AND ARM_DYNAREC)
     include(ExternalProject)
     ExternalProject_Add(
@@ -1772,6 +1774,7 @@ if(WOW64 AND ARM_DYNAREC)
             -DDYNAREC_ASM_STR=${DYNAREC_ASM_STR}
             -DINTERPRETER_STR=${INTERPRETER_STR}
             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+            -DWOA=${WOA}
         INSTALL_COMMAND ""
         TEST_COMMAND ""
         BUILD_ALWAYS ON
@@ -1790,6 +1793,7 @@ if(ARM64EC)
             -DDYNAREC_PASS_STR=${DYNAREC_PASS_STR}
             -DINTERPRETER_STR=${INTERPRETER_STR}
             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+            -DWOA=${WOA}
         INSTALL_COMMAND ""
         TEST_COMMAND ""
         BUILD_ALWAYS ON

@@ -9,12 +9,20 @@
 #include "debug.h"
 #include "env.h"
 #include "wine/compiler.h"
+#ifdef WOA
+NTSYSAPI ULONG __cdecl DbgPrint(const char*, ...);
+#else
 #include "wine/debug.h"
+#endif
 
 #ifdef BOX64EC
+#include "box64ec.h"
+#ifndef STATUS_DYNAMIC_CODE_BLOCKED
+#define STATUS_DYNAMIC_CODE_BLOCKED ((NTSTATUS)0xc0000604)
+#endif
+LONG Box64EC_DynamicCodeBlocked;
 extern void Box64EC_InternalMapEnter(void);
 extern void Box64EC_InternalMapLeave(void);
-NTSTATUS WINAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, SIZE_T*, ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 NTSTATUS WINAPI RtlAddGrowableFunctionTable(void**, PRUNTIME_FUNCTION, DWORD, DWORD, ULONG_PTR, ULONG_PTR);
 void WINAPI RtlDeleteGrowableFunctionTable(void*);
 #endif
@@ -22,6 +30,7 @@ void WINAPI RtlDeleteGrowableFunctionTable(void*);
 #define HandleToULong(h) ((ULONG)(ULONG_PTR)(h))
 
 NTSTATUS WINAPI NtYieldExecution(void);
+NTSTATUS WINAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, SIZE_T*, ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 
 int box64_isAddressSpace32 = 0;
 
@@ -297,11 +306,15 @@ void* InternalMmapDynarec(size_t length)
     NTSTATUS ntstatus;
     MEM_EXTENDED_PARAMETER param = { 0 };
 
+    if (Box64EC_IsDynamicCodeBlocked())
+        return MAP_FAILED;
     param.Type = MemExtendedParameterAttributeFlags;
     param.ULong64 = MEM_EXTENDED_PARAMETER_EC_CODE;
     Box64EC_InternalMapEnter();
     ntstatus = NtAllocateVirtualMemoryEx(NtCurrentProcess(), &ret, &sz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE, &param, 1);
     Box64EC_InternalMapLeave();
+    if (ntstatus == STATUS_DYNAMIC_CODE_BLOCKED)
+        __atomic_store_n(&Box64EC_DynamicCodeBlocked, 1, __ATOMIC_RELAXED);
     if (ntstatus != STATUS_SUCCESS)
         return MAP_FAILED;
     return ret;
@@ -368,6 +381,23 @@ int munmap(void* addr, size_t length)
 
 void* InternalMmap(void* addr, unsigned long length, int prot, int flags, int fd, ssize_t offset)
 {
+#ifdef WOW64
+    // Keep translated code and jump tables out of the 32-bit guest address space.
+    // Hangover already enforces this 4 GiB minimum, but code here is harmless for it anyway.
+    if (!addr && flags == (MAP_ANONYMOUS | MAP_PRIVATE) && fd == -1 && !offset) {
+        SYSTEM_INFO info;
+        GetSystemInfo(&info);
+        MEM_ADDRESS_REQUIREMENTS range = {
+            .LowestStartingAddress = (void*)0x100000000ULL,
+            .HighestEndingAddress = info.lpMaximumApplicationAddress,
+        };
+        MEM_EXTENDED_PARAMETER param = { .Type = MemExtendedParameterAddressRequirements, .Pointer = &range };
+        SIZE_T size = length;
+        void* base = NULL;
+        if (NT_SUCCESS(NtAllocateVirtualMemoryEx(NtCurrentProcess(), &base, &size, MEM_COMMIT | MEM_RESERVE, prot_unix_to_win32(prot), &param, 1)))
+            return base;
+    }
+#endif
     return mmap(addr, length, prot, flags, fd, offset);
 }
 
@@ -427,7 +457,11 @@ void PrintfFtrace(int prefix, const char* fmt, ...)
         buf[sizeof(buf) - 1] = '\0';
     else
         buf[off + (size_t)n] = '\0';
+#ifdef WOA
+    DbgPrint("%s", buf);
+#else
     __wine_dbg_output(buf);
+#endif
 }
 
 void* GetEnv(const char* name)

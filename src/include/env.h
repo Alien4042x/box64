@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <unistd.h>
 
+#include "rbtree.h"
+
 #define BOX64ENV(name)   (box64env.name)
 #define BOX64DRENV(name) ((dyn->env && dyn->env->is_##name##_overridden) ? dyn->env->name : box64env.name)
 #define SET_BOX64ENV(name, value)            \
@@ -31,7 +33,7 @@
 #if defined(BOX64EC)
 // like Box64 under Wine on Linux, where stdout is not a terminal: quiet unless BOX64_LOG asks
 #define DEFAULT_LOG_LEVEL      (LOG_NONE)
-#define BOX64_NOBANNER_DEFAULT (1)
+#define BOX64_NOBANNER_DEFAULT (0)
 #elif defined(_WIN32)
 #define DEFAULT_LOG_LEVEL      (LOG_INFO)
 #define BOX64_NOBANNER_DEFAULT (0)
@@ -39,6 +41,12 @@
 extern char* ftrace_name;
 #define DEFAULT_LOG_LEVEL      (ftrace_name ? LOG_INFO : (isatty(fileno(stdout)) ? LOG_INFO : LOG_NONE))
 #define BOX64_NOBANNER_DEFAULT (isatty(fileno(stdout)) ? 0 : 1)
+#endif
+
+#ifdef WOA
+#define DYNAREC_WAIT_DEFAULT 0
+#else
+#define DYNAREC_WAIT_DEFAULT 1
 #endif
 
 #define ENVSUPER1()                                                          \
@@ -80,7 +88,7 @@ extern char* ftrace_name;
     BOOLEAN(BOX64_DYNAREC_TEST_NODUP, dynarec_test_nodup, 0, 1, 0)           \
     BOOLEAN(BOX64_DYNAREC_TEST_NODUMP, dynarec_test_nodump, 1, 1, 0)         \
     BOOLEAN(BOX64_DYNAREC_TRACE, dynarec_trace, 0, 0, 0)                     \
-    BOOLEAN(BOX64_DYNAREC_WAIT, dynarec_wait, 1, 1, 0)                       \
+    BOOLEAN(BOX64_DYNAREC_WAIT, dynarec_wait, DYNAREC_WAIT_DEFAULT, 1, 0)    \
     INTEGER(BOX64_DYNAREC_X87DOUBLE, dynarec_x87double, 0, 0, 2, 1, 2)       \
     BOOLEAN(BOX64_DYNAREC_INTERP_SIGNAL, dynarec_interp_signal, 0, 0, 0)     \
     BOOLEAN(BOX64_NODYNAREC_DELAY, nodynarec_delay, 0, 1, 0)                 \
@@ -149,6 +157,7 @@ extern char* ftrace_name;
     BOOLEAN(BOX64_X11GLX, x11glx, 1, 0, 0)                                   \
     BOOLEAN(BOX64_X11SYNC, x11sync, 0, 0, 0)                                 \
     BOOLEAN(BOX64_X11THREADS, x11threads, 0, 0, 0)                           \
+    BOOLEAN(BOX64_X87FIP, x87fip, 0, 1, 1)                                   \
     BOOLEAN(BOX64_X87_NO80BITS, x87_no80bits, 0, 1, 1)                       \
     BOOLEAN(BOX64_NOPERSONA32BITS, nopersona32bits, 0, 0, 0)                 \
     BOOLEAN(BOX64_NOVULKANOVERLAY, novulkanoverlay, 0, 0, 0)                 \
@@ -235,8 +244,6 @@ typedef struct box64env_s {
     int dynarec_gdbjit;
     uintptr_t dynarec_test_start;
     uintptr_t dynarec_test_end;
-    uintptr_t nodynarec_start;
-    uintptr_t nodynarec_end;
     uintptr_t dynarec_gdbjit_start;
     uintptr_t dynarec_gdbjit_end;
     uintptr_t dynarec_dump_range_start;
@@ -245,6 +252,9 @@ typedef struct box64env_s {
     uint64_t is_any_overridden : 1;
     uint64_t is_dynarec_perf_map_fd_overridden : 1;
 } box64env_t;
+
+// Address ranges where DynaBlock creation is forbidden (BOX64_NODYNAREC).
+extern rbtree_t* nodynarec_tree;
 
 typedef struct mmaplist_s mmaplist_t;
 

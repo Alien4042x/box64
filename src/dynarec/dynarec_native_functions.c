@@ -303,8 +303,8 @@ void native_wineint(x64emu_t* emu, int num)
 #endif
 void native_int3(x64emu_t* emu)
 {
-    #ifdef BOX64EC
-    EmuInt3(emu, &R_RIP);   // RIP is after the INT3, as for the interpreter
+    #if defined(BOX64EC) || defined(WOA)
+    EmuInt3(emu, &R_RIP);
     #else
     EmitSignal(emu, X64_SIGTRAP, NULL, 3);
     #endif
@@ -921,8 +921,8 @@ static void propagate_dfneeded_internal(dynarec_native_t* dyn, int ninst)
 static void propagate_nodf_internal(dynarec_native_t* dyn, int ninst)
 {
     while(ninst>=0) {
-        if(dyn->insts[ninst].df_needed)
-            return; // flag are needed, stop
+        if(dyn->insts[ninst].df_needed || dyn->insts[ninst].x64.need_before)
+            return; // flags are still live
         if(dyn->insts[ninst].df_notneeded)
             return; // already flagged
         if(dyn->insts[ninst].x64.has_callret || (dyn->insts[ninst].x64.barrier&BARRIER_FLAGS))
