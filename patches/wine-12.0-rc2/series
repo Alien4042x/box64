@@ -6,6 +6,7 @@ memory/0001-darwin-arm64-views-and-protections.patch
 arm64ec/0001-refresh-bootstrap-load-config.patch
 arm64ec/0002-arm64ec-image-map-rollback.patch
 arm64ec/0003-arm64ec-packed-critical-section.patch
+arm64ec/0004-arm64ec-memory-exit-thunks.patch
 wow64/0001-wow64-context-and-xstate.patch
 macos-integration/0011-ntdll-guard-pipe2-runtime-availability.patch
 loader/0004-box64-wineboot-providers.patch

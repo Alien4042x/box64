@@ -1,6 +1,6 @@
 # Wine 12.0-rc2 patches for Box64 on macOS
 
-The [13 patches](wine-12.0-rc2/series) set up native ARM64 Wine with
+The [14 patches](wine-12.0-rc2/series) set up native ARM64 Wine with
 Box64EC for x86-64 and WowBox64 for 32-bit x86. They cover Darwin loader
 and memory handling, ARM64EC and WoW64 compatibility, and the default
 provider registry entries. The series also includes Wine build fixes for
@@ -9,6 +9,10 @@ macOS. Graphics and launcher policies are outside its scope.
 The [packed critical section patch](wine-12.0-rc2/arm64ec/0003-arm64ec-packed-critical-section.patch)
 avoids unaligned atomic operations on `RTL_CRITICAL_SECTION` inside packed
 objects. It covers ARM64EC and the i386 ntdll used by WowBox64.
+
+The [memory exit thunk patch](wine-12.0-rc2/arm64ec/0004-arm64ec-memory-exit-thunks.patch)
+supplies the ARM64EC to x64 calls for `memcpy`, `memmove`, and `memset` in
+Wine DLLs linked with `winecrt0`.
 
 Keep the Windows and Unix ntdll modules and wineserver from the same
 build together. This series uses Wine server protocol 993.
