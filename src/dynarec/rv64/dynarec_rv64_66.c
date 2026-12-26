@@ -811,7 +811,7 @@ uintptr_t dynarec64_66(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
         case 0x8B:
             INST_NAME("MOV Gw, Ew");
             nextop = F8;
-            GETGD; // don't need GETGW neither
+            GETGD; // don't need GETGW either
             if (MODREG) {
                 ed = TO_NAT((nextop & 7) + (rex.b << 3));
                 if (ed != gd) {
@@ -872,6 +872,31 @@ uintptr_t dynarec64_66(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t ip, int ni
                 CBZ_NEXT(ed);
                 MOV32w(x1, u8);
                 CALL(const_getsegmentbase, -1, x1, x2);
+            }
+            break;
+        case 0x8F:
+            nextop = F8;
+            switch ((nextop >> 3) & 7) {
+                case 0:
+                    INST_NAME("POP Ew");
+                    MARKREGsdz(xRSP);
+                    SMREAD();
+                    if (MODREG) {
+                        POP1_16(x1);
+                        if (rex.is32bits) ZEROUP(xRSP);
+                        ed = TO_NAT((nextop & 7) + (rex.b << 3));
+                        UP32_READ(ed);
+                        INSHz(ed, x1, x2, x3, 1, 0);
+                    } else {
+                        LHU(x2, xRSP, 0);
+                        addr = geted_pop(dyn, addr, ninst, nextop, &ed, &fixedaddress, rex, 2);
+                        SH(x2, ed, fixedaddress);
+                        ADDIz(xRSP, xRSP, 2);
+                        SMWRITE();
+                    }
+                    break;
+                default:
+                    DEFAULT;
             }
             break;
         case 0x90:

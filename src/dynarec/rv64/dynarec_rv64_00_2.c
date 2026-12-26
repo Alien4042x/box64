@@ -568,7 +568,7 @@ uintptr_t dynarec64_00_2(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t ip, int 
                         MVxw(gd, ed);
                     if (!rex.w) UP32_ZERO(gd);
                 } else if (!rex.w && !rex.is32bits) {
-                    ZEROUP_RESULT(gd); // truncate the higher 32bits as asked
+                    ZEROUP_RESULT(gd); // truncate the upper 32 bits as requested
                 }
             }
             break;
@@ -595,22 +595,19 @@ uintptr_t dynarec64_00_2(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t ip, int 
         case 0x8F:
             INST_NAME("POP Ed");
             nextop = F8;
+            SMREAD();
             MARKREGsdz(xRSP);
             if (MODREG) {
                 ed = TO_NAT((nextop & 7) + (rex.b << 3));
                 MARKREGdz(ed);
                 POP1z(ed);
             } else {
-                POP1z(x2); // so this can handle POP [ESP] and maybe some variant too
-                addr = geted(dyn, addr, ninst, nextop, &ed, x3, x1, &fixedaddress, rex, NULL, 1, 0);
-                if (ed == xRSP) {
-                    SDz(x2, ed, fixedaddress);
-                } else {
-                    // complicated to just allow a segfault that can be recovered correctly
-                    ADDIz(xRSP, xRSP, rex.is32bits ? -4 : -8);
-                    SDz(x2, ed, fixedaddress);
-                    ADDIz(xRSP, xRSP, rex.is32bits ? 4 : 8);
-                }
+                const int size = rex.is32bits ? 4 : 8;
+                LDz(x2, xRSP, 0);
+                addr = geted_pop(dyn, addr, ninst, nextop, &ed, &fixedaddress, rex, size);
+                SDz(x2, ed, fixedaddress);
+                ADDIz(xRSP, xRSP, size);
+                SMWRITE();
             }
             break;
         case 0x90:

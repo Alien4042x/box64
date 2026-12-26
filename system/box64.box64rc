@@ -46,6 +46,10 @@ BOX64_DYNAREC_STRONGMEM=0
 BOX64_DYNAREC_BIGBLOCK=3
 BOX64_DYNAREC_SAFEFLAGS=0
 
+# Gepard Shield anti-cheat
+[/gepard.dll]
+BOX64_DYNAREC_SAFEFLAGS=2
+
 #
 # Linux process
 #
@@ -346,7 +350,6 @@ BOX64_PREFER_EMULATED=1
 BOX64_EMULATED_LIBS=libSDL2-2.0.so.0:libSDL2_ttf-2.0.so.0
 
 [StyxGame.exe]
-BOX64_ARCH=arm64
 BOX64_DYNAREC_STRONGMEM=1
 
 # Linux Steam configurations
@@ -767,6 +770,9 @@ BOX64_DYNAREC_BIGBLOCK=3
 BOX64_DYNAREC_CALLRET=1
 BOX64_DYNAREC_BIGBLOCK=3
 
+[FlightSimulator.exe]   #That's for the 2020 version
+BOX64_DYNAREC_SAFEFLAGS=2
+
 [FP2.exe]
 BOX64_MAXCPU=4  #4 is more than enough for this game.
 
@@ -1136,7 +1142,6 @@ BOX64_DYNAREC_CALLRET=1
 BOX64_DYNAREC_SAFEFLAGS=2
 
 [SonicFrontiers.exe]
-BOX64_ARCH=arm64
 BOX64_DYNAREC_STRONGMEM=1
 
 [Spider-Man.exe]
