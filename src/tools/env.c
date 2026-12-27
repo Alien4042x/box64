@@ -453,7 +453,7 @@ void ReadEnvSections(BOXFILE* f, const char* filename, int priority, env_section
     char* current_name = NULL;
     env_section_kind_t kind = ENV_SECTION_EXACT;
     char buffer[1024];
-    bool first_line = true;
+    bool first_line = true, wine_selector = false;
     while (box_fgets(buffer, sizeof(buffer), f)) {
         char* line = buffer;
         // Skip a UTF-8 BOM before the first section header.
@@ -466,10 +466,11 @@ void ReadEnvSections(BOXFILE* f, const char* filename, int priority, env_section
         trimStringInplace(line);
         char* end = line[0] == '[' ? strchr(line, ']') : NULL;
         if (end) {
-            if (current_name)
+            if (current_name && (!wine_selector || current_env.is_any_overridden))
                 section(current_name, kind, &current_env, data);
             else
                 FreeEnvSection(&current_env);
+            wine_selector = false;
             memset(&current_env, 0, sizeof(current_env));
             current_env.priority = priority;
             box_free(current_name);
@@ -494,6 +495,12 @@ void ReadEnvSections(BOXFILE* f, const char* filename, int priority, env_section
             trimStringInplace(key);
             trimStringInplace(val);
 #if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
+            // Wine has already selected the provider. A selector alone must
+            // not replace an existing Box64 tuning section for this image.
+            if (!strcmp(key, "WINE_X64_APPLE")) {
+                wine_selector = true;
+                continue;
+            }
 #define VALID(a) ((a) || !strcmp(key, "BOX64_ARCH"))
 #elif defined(_WIN32)
 #define VALID(a) (a)
@@ -571,7 +578,10 @@ void ReadEnvSections(BOXFILE* f, const char* filename, int priority, env_section
         }
     }
     if (current_name) {
-        section(current_name, kind, &current_env, data);
+        if (!wine_selector || current_env.is_any_overridden)
+            section(current_name, kind, &current_env, data);
+        else
+            FreeEnvSection(&current_env);
         box_free(current_name);
     } else {
         FreeEnvSection(&current_env);
