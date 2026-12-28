@@ -497,7 +497,7 @@ void ReadEnvSections(BOXFILE* f, const char* filename, int priority, env_section
 #if defined(BOX64EC_DARWIN_WINE) || defined(WOWBOX64_DARWIN_WINE)
             // Wine has already selected the provider. A selector alone must
             // not replace an existing Box64 tuning section for this image.
-            if (!strcmp(key, "WINE_X64_APPLE")) {
+            if (!strcmp(key, "WINE_X64_PROCESS_TRANSLATOR") || !strcmp(key, "WINE_X64_APPLE")) {
                 wine_selector = true;
                 continue;
             }

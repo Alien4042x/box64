@@ -67,6 +67,10 @@ directory, which Wine exposes as `%USERPROFILE%`. A matching executable
 section there replaces the shared section. The [usage guide](docs/USAGE.md)
 lists the available options.
 
+Hedera can select an x64 translator for each executable with `WINE_X64_PROCESS_TRANSLATOR`.
+Use `box64` for Box64EC or `apple` for Apple CrossArchitecture. See the
+[per-executable guide](patches/hedera-x64-translators.md).
+
 ## Platform Compatibility Notes
 
 The Darwin port is experimental. Both providers use Wine's instruction cache
